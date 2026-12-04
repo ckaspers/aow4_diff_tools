@@ -1,6 +1,6 @@
 @echo off
 rem After a new DUMPALL dump is copied into the website: its texts, unit categories, city tree, magic materials, ancient wonders, world map sites, spells, Architect attacks, units' figures and summoned upkeep, unit enchantments, hero skills' and items' sources, status effects and what of the abilities no player meets, from the
-rem live game with the mod. In this order: alltexts.py leaves the abilities abilities.py writes out of the concept
+rem live game with the mod; and the share links' lookup lists, from the dump. In this order: alltexts.py leaves the abilities abilities.py writes out of the concept
 rem tooltips.
 cd /d "%~dp0"
 set PY=python
@@ -22,6 +22,7 @@ where py >nul 2>nul && set PY=py -3
 %PY% heroitems.py || goto failed
 %PY% statuseffects.py || goto failed
 %PY% inplay.py || goto failed
+%PY% builderlookup.py || goto failed
 echo.
 echo Done: look over the changes in the website's folder before committing them.
 pause
