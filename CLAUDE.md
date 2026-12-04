@@ -67,11 +67,14 @@ same two as floats). These are read by size: `guess` takes a stored 1 for a list
 
 A field id the class no longer declares falls through to an ancestor's field of the same id (the decoder looks
 a field up the class chain, which live data needs: THeroInventoryResourceData's block holds TEObject's 21 and 22).
-So the Decoder takes older builds' schemas (`older`): a field one of them declared and this one does not is named as
-it was then, its owner a `decode.Gone`, and `compare` lists it as layout (`m`) whatever it holds, since the game
-cannot read it. The update report passes the snapshot's own schema, the mod report every snapshot's (the web
-version has none). Without them the Dec 2 update's dropped TGridSkill Voice Over (23) read as TEResource's
-LockedID ("LockedID#2") and put every skill under Re-apply.
+So the Decoder knows the fields earlier builds declared and this one does not: the schema's own `_gone`
+(class -> fid -> name then), which `decode.carry_gone` carries into every rebuild (`ensure_schema`,
+`extract_schema.py`) from the file it replaces, so the web version has it without snapshots; and the schemas
+passed as `older` (the update report: the snapshot's own; the mod report: every snapshot's). Such a field is
+named as it was, its owner a `decode.Gone`, and `compare` lists it as layout (`m`) whatever it holds, since the
+game cannot read it. Without this the Dec 2 update's dropped TGridSkill Voice Over (23) read as TEResource's
+LockedID ("LockedID#2") and put every skill under Re-apply. `_gone` was seeded from every schema in Git and
+the snapshots: seven fields, dropped on Nov 13 and Dec 2.
 
 ## Editor and game semantics (confirmed by the user)
 

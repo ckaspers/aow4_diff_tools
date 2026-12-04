@@ -65,6 +65,8 @@ class Schema:
         d = json.load(open(path))
         self.trigger = {int(k): (v[0], {int(f): x for f, x in v[1].items()}) for k, v in d.pop('_trigger', {}).items()}
         self.meta = d.pop('_meta', {})
+        # fields earlier builds declared that this one does not (decode.carry_gone): class -> fid -> name
+        self.gone = {n: {int(f): x for f, x in v.items()} for n, v in d.pop('_gone', {}).items()}
         self.enums = {int(k, 16): v for k, v in d.pop('_enums', {}).items()}
         self.cls = {int(k, 16): v for k, v in d.items()}
         for v in self.cls.values():

@@ -8,7 +8,7 @@ Node shapes (tuples, so they compare cheaply):
   ('t', tags)          a tag set (sorted tuple of tag names)
   ('x', bytes)         bytes the decoder cannot read
 """
-import struct, re
+import os, struct, re
 from aow4lib import try_record, rtext
 
 STR_SLOTS = {'368', '376'}
@@ -92,21 +92,48 @@ class Gone(str):
     """The owner of a field that a stored copy still has but this exe's class no longer declares: an
     update dropped it. The game cannot read it, whatever it holds, so the report counts it as layout."""
 
+def declared(S):
+    """class name -> the field ids it declares, of a Schema"""
+    return {v['n']: set(v['f']) for v in S.cls.values()}
+
+def gone_fields(old, now):
+    """{class: {fid: name}}: the fields an older Schema declared, or already listed as gone, that a
+    later build's classes (`now`, as declared() gives) no longer declare, named as they were"""
+    out = {}
+    for n, fids in old.gone.items():
+        for fid, label in fids.items():
+            if n in now and fid not in now[n]: out.setdefault(n, {})[fid] = label
+    for cid, v in old.cls.items():
+        have = now.get(v['n'])
+        if have is None: continue
+        for fid, f in v['f'].items():
+            if fid not in have: out.setdefault(v['n'], {})[fid] = field_label(old, cid, fid, f)
+    return out
+
+def carry_gone(db, old_path):
+    """A rebuilt schema (extract_schema's db) keeps, as '_gone', the fields the schema it replaces
+    declared or listed and it does not: the web version decodes with this file alone, no snapshots."""
+    if os.path.exists(old_path):
+        from aow4lib import Schema
+        now = {v['n']: {int(k) for k in v['f']} for k, v in db.items() if not k.startswith('_')}
+        g = gone_fields(Schema(old_path), now)
+        if g: db['_gone'] = g
+        else: db.pop('_gone', None)
+    return db
+
 class Decoder:
     def __init__(self, schema, older=()):
         self.S = schema
         self.cls = schema.cls
-        # Fields older builds declared that this one does not: (class, fid) -> the name it had, the
-        # latest build's (older is oldest first). Without them a dropped field id falls through to an
-        # ancestor's field of the same id: TGridSkill's Voice Over (23) read as TEResource's LockedID.
+        # Fields earlier builds declared that this one does not: (class, fid) -> the name it had. The
+        # schema's own '_gone' list, and what older builds' schemas add (oldest first, a later name
+        # wins). Without them a dropped field id falls through to an ancestor's field of the same id:
+        # TGridSkill's Voice Over (23) read as TEResource's LockedID.
+        now = declared(schema)
         self.gone = {}
-        for O in older:
-            for cid, v in O.cls.items():
-                c = schema.by_name.get(v['n'])
-                if c is None: continue
-                for fid, f in v['f'].items():
-                    if fid not in self.cls[c]['f']:
-                        self.gone[(v['n'], fid)] = field_label(O, cid, fid, f)
+        for O in (schema,) + tuple(older):
+            for n, fids in gone_fields(O, now).items():
+                for fid, label in fids.items(): self.gone[(n, fid)] = label
         # unscoped classes that own fields, for guessing the type of a bare record
         self.bare = [(cid, v) for cid, v in self.cls.items() if not v['sc'] and v['own'] and v['f']]
         self._guess = {}

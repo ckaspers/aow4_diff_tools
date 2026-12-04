@@ -608,7 +608,9 @@ def ensure_schema(cfg, refresh=True):
     try:
         import extract_schema
         db = extract_schema.Extractor(exe).build()
-        json.dump(db, open(os.path.join(HERE, 'schema_db.json'), 'w'), separators=(',', ':'))
+        from decode import carry_gone
+        out = os.path.join(HERE, 'schema_db.json')
+        json.dump(carry_gone(db, out), open(out, 'w'), separators=(',', ':'))
         return True
     except SystemExit as e:
         print('could not rebuild the schema (%s); using the old one' % e)

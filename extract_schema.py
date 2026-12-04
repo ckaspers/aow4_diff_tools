@@ -551,7 +551,8 @@ def main():
     ap.add_argument('--backend', choices=['capstone', 'objdump'])
     a = ap.parse_args()
     db = Extractor(a.exe, a.backend).build()
-    json.dump(db, open(a.out, 'w'), separators=(',', ':'))
+    from decode import carry_gone
+    json.dump(carry_gone(db, a.out), open(a.out, 'w'), separators=(',', ':'))
     print('wrote', a.out)
 
 if __name__ == '__main__':
