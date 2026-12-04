@@ -20,8 +20,12 @@ the first .acp in the Mods folder.
                               game's ability tooltip adds, whatever their conditions, each with its numbers), damage (the dump's
                               way: "4<damagefrost></damagefrost> "), existing (only to the damage types the attack
                               has), per_tier, multiplier, range, accuracy, crit (critical hit chance in percent),
-                              ability_type (Repeating or Single Action: only to such attacks)}]: what its ability modifiers do to the
-                              abilities they apply to; numbers only for what applies whatever the target and the hit
+                              ability_type (Repeating or Single Action: only to such attacks), terrain (only on these:
+                              the game's names)}]: what its ability modifiers do to the abilities they apply to; numbers
+                              only for what applies whatever the target and the hit. With terrain, what they do on
+                              those terrains: the site changes no number for it but writes it as a line of its own
+                              (Resonant Weapons: +2 Blight and a 90% chance of Poisoned on Temperate, Sub-Tropical and
+                              Tropical, the game's text only "based on the terrain")
     units         {resid: [requisite, ...]}: each unit's requisites that some filter names
     abilities     {ability slug: [requisite, ...]}: the same for the abilities of the site's units
     multipliers   {resid: [{filter, multiplier}]}: a unit's own damage multipliers, whatever the hit (a Mythic unit's
@@ -45,6 +49,10 @@ How the game links them (checked 2026-11-24 against the site's unit classes, whi
   Requisites. The dump's ability slug is the ability's id, or its name in lower case, " - " and spaces as "_", without
   ":" and "'", with one or more id suffixes ("melee_strike_(base)_ability_000004E0000000C2").
 - What only applies against some targets (a Target Property Filter: +10% against Frozen) is left to the passive's text.
+- A dynamic group (TUnitDynamicPropertyGroup) holds nothing itself: each of its versions (TUnitDynamicPropertyGroupData,
+  whose Dynamic Group Link names it) has Properties and what decides it. Those decided by the hex's terrain alone (its
+  Theme/Overlay Filter, Only In Water, Only In Lava) are the attacks' terrain; the others (a Pledge's by the player's
+  Devotion, Raiders of the Deep's by the map's layer) are left to the passive's text.
 """
 import argparse, collections, json, os, re, sys
 
@@ -71,6 +79,15 @@ def refs_in(node, out):
         for (l, o, n) in node[2]: refs_in(n, out)
     elif node[0] == 'l':
         for n in node[1]: refs_in(n, out)
+
+
+def blank(node):
+    """a link, list, filter or tag filter with nothing in it"""
+    if not node: return True
+    if node[0] == 'f': return not node[1]
+    out = []
+    refs_in(node, out)
+    return not out
 
 
 def num(node):
@@ -100,6 +117,10 @@ class Enchantments:
         self.req_of_prop = collections.defaultdict(set)
         for r in game.of_class('TUnitRequisite'):
             for n, p in refs(fields(game.node(r)).get('Property Link')): self.req_of_prop[p].add(r)
+        # a dynamic group's versions, in the game's order
+        self.versions = collections.defaultdict(list)
+        for r in game.of_class('TUnitDynamicPropertyGroupData'):
+            for n, d in refs(fields(game.node(r)).get('Dynamic Group Link')): self.versions[d].append(r)
         self.warn = []
         self.granted = set()    # the abilities enchantments give: their requisites are written too
 
@@ -268,6 +289,55 @@ class Enchantments:
             a['notes'] = notes
         return a
 
+    def attack(self, p, terrain=None):
+        """what an ability modifier property does to the abilities it applies to (see the attacks above); None: nothing"""
+        pf = fields(self.g.node(p))
+        a = {'filter': self.filter(pf.get('Requisite Filter'))}
+        # Ability Type Filter: Any, Repeating or Single Action (Frenzying Imbuement's Life Steal: 5, 10)
+        if (value(pf.get('Ability Type Filter')) or 'Any') != 'Any': a['ability_type'] = value(pf.get('Ability Type Filter'))
+        if terrain: a['terrain'] = terrain
+        own = self.modifiers(pf.get('Modifiers'))
+        a.update(own)
+        return a if own else None
+
+    # what decides a dynamic group's version other than the hex's terrain
+    NOT_TERRAIN = ('Required Side Property Link', 'Forbidden Side Property Link List', 'Required Root Unit Property Link',
+                   'Forbidden Root Unit Property Link', 'Requisite Filter', 'Required Upgrade Tag Filter',
+                   'Tactical Map Tag Filter')
+    # the game's names for a hex in water or in lava (its overlays')
+    WATER, LAVA = 'TERRAINDEFINITIONS@OVERLAY@WATER', 'TERRAINDEFINITIONS@OVERLAY@LAVA'
+
+    def terrains(self, version):
+        """the terrains a dynamic group's version applies on, by the game's names: its themes and overlays (Arctic,
+        Gloom for the Shadowlands, Desolate Underground), in water, in lava; [] where something else decides it"""
+        g, f = self.g, fields(self.g.node(version))
+        tf = fields(f.get('Theme/Overlay Filter'))
+        if any(not blank(f.get(k)) for k in self.NOT_TERRAIN) or not blank(tf.get('Forbidden Themes/Overlays')): return []
+        out = []
+        for key in ('Must Have Themes/Overlays', 'Required Themes/Overlays'):
+            for n, t in refs(tf.get(key)):
+                if t not in g.raw: continue
+                name = fields(g.node(t)).get('ScreenName')
+                out.append(self.T.T.get(msgid(name) or value(name) or '') or n.replace(' Theme', ''))
+        if value(f.get('Only In Water')) == 'True': out.append(self.T.T.get(self.WATER, 'Water'))
+        if value(f.get('Only In Lava')) == 'True': out.append(self.T.T.get(self.LAVA, 'Lava'))
+        return list(dict.fromkeys(out))
+
+    def terrain_attacks(self, group):
+        """what a dynamic group's ability modifiers do on the terrains that decide them, one entry per modifier in the
+        game's order, with all its terrains by name (Resonant Weapons' Fire: Desert, Desolate, Desolate Underground,
+        Lava; the game's order of its versions is Desolate, Lava, Desolate Underground, Desert)"""
+        found = {}
+        for version in self.versions.get(group, []):
+            names = self.terrains(version)
+            if not names: continue
+            for n, p in refs(fields(self.g.node(version)).get('Properties')):
+                for q in [p] + self.closure(p):
+                    if q in self.g.raw and self.g.cls(q) == 'TUnitAbilityModifierProperty':
+                        t = found.setdefault(q, [])
+                        t += [x for x in names if x not in t]
+        return [a for a in (self.attack(q, sorted(t)) for q, t in found.items()) if a]
+
     def upgrade(self, up, site_slugs):
         g = self.g
         f = fields(g.node(up))
@@ -308,11 +378,10 @@ class Enchantments:
             elif c == 'TUnitStatusResistanceProperty' and self.unconditional(p):
                 stats['status_resistance'] += num(pf.get('Resistance'))
             elif c == 'TUnitAbilityModifierProperty':
-                a = {'filter': self.filter(pf.get('Requisite Filter'))}
-                # Ability Type Filter: Any, Repeating or Single Action (Frenzying Imbuement's Life Steal: 5, 10)
-                if (value(pf.get('Ability Type Filter')) or 'Any') != 'Any': a['ability_type'] = value(pf.get('Ability Type Filter'))
-                a.update(self.modifiers(pf.get('Modifiers')))
-                if len(a) > 1: e['attacks'].append(a)
+                a = self.attack(p)
+                if a: e['attacks'].append(a)
+            elif c == 'TUnitDynamicPropertyGroup':
+                e['attacks'] += self.terrain_attacks(p)
         e['stats'] = {k: int(v) for k, v in stats.items() if v}
         e['resistances'] = {k: int(v) for k, v in res.items() if v}
         return {k: v for k, v in e.items() if v or k == 'filter'}
