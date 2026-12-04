@@ -83,10 +83,30 @@ def is_list_type(S, T):
     n = S.cls[T]['n']
     return n.endswith('List') or n.endswith('ListEX') or S.isa(T, 'TEResourceLinkList') or S.isa(T, 'TELightResourceLinkList')
 
+def field_label(S, owner, fid, f):
+    """a field's name as the report shows it: the editor's label, else the registry name"""
+    disp = S.display(owner, f[2]) if f[2] is not None else None
+    return disp[0] if disp else (clean_label(f[0]) or 'field_%d' % fid)
+
+class Gone(str):
+    """The owner of a field that a stored copy still has but this exe's class no longer declares: an
+    update dropped it. The game cannot read it, whatever it holds, so the report counts it as layout."""
+
 class Decoder:
-    def __init__(self, schema):
+    def __init__(self, schema, older=()):
         self.S = schema
         self.cls = schema.cls
+        # Fields older builds declared that this one does not: (class, fid) -> the name it had, the
+        # latest build's (older is oldest first). Without them a dropped field id falls through to an
+        # ancestor's field of the same id: TGridSkill's Voice Over (23) read as TEResource's LockedID.
+        self.gone = {}
+        for O in older:
+            for cid, v in O.cls.items():
+                c = schema.by_name.get(v['n'])
+                if c is None: continue
+                for fid, f in v['f'].items():
+                    if fid not in self.cls[c]['f']:
+                        self.gone[(v['n'], fid)] = field_label(O, cid, fid, f)
         # unscoped classes that own fields, for guessing the type of a bare record
         self.bare = [(cid, v) for cid, v in self.cls.items() if not v['sc'] and v['own'] and v['f']]
         self._guess = {}
@@ -138,13 +158,18 @@ class Decoder:
                     if sp[0] == 'o': out.extend(sp[2])
                     else: out.append((self.S.name(fid), self.S.name(fid), sp))
                 continue
-            owner = None; f = None
+            owner = None; f = None; gone = None
             for c in tables:
                 f = self.cls[c]['f'].get(fid)
                 if f: owner = c; break
+                gone = self.gone.get((self.cls[c]['n'], fid))
+                if gone: owner = c; break
+            if gone:
+                out.append((gone, Gone(self.cls[owner]['n']), self.guess(body)))
+                continue
             if f:
                 disp = self.S.display(owner, f[2]) if f[2] is not None else None
-                label = disp[0] if disp else (clean_label(f[0]) or 'field_%d' % fid)
+                label = field_label(self.S, owner, fid, f)
                 T = self.S.memtype(owner, f[2]) if f[2] is not None else None
                 if T is None: T = FIXED_TYPES.get((self.cls[owner]['n'], fid))
                 if T is not None and f[1] in ('40',) or (T is not None and f[1].startswith('h')):

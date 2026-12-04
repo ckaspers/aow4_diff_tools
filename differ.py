@@ -1,6 +1,6 @@
 """Compare two decoded resource trees and describe every difference the way the report shows it."""
 import re
-from decode import short
+from decode import short, Gone
 
 FACETS = ['value', 'reference', 'tags', 'structure', 'script', 'undecoded']
 F_VALUE, F_REF, F_TAGS, F_STRUCT, F_SCRIPT, F_UNDEC = range(6)
@@ -96,6 +96,11 @@ def compare(old, new, diff, p='', tp='', label=None, owner=None):
     if old == new: return
     if label in COSMETIC_LABELS and p.count(' / ') == 0:
         diff.cosmetic += 1; return
+    if isinstance(owner, Gone):
+        # a field this exe no longer declares (decode.Gone): layout, whatever it holds
+        if old is not None: diff.add(F_STRUCT, '- ' + describe(old), p, tp, mig=True)
+        if new is not None: diff.add(F_STRUCT, '+ ' + describe(new), p, tp, mig=True)
+        return
     if old is None or new is None:
         node = new if old is None else old
         sign = '+' if old is None else '-'

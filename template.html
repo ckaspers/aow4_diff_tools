@@ -674,7 +674,7 @@ function renderSchema() {
   }
   setSection('schema', `<h2>${w('schema', 'Schema changes')} <small>${num(nFields)} fields in ${num(types.length)} types${w('schemaSmall', ' re-saved')}${my ? ` in ${esc(mod.name)}'s overrides` : M.registry ? `, ${num(M.registry.fields.length)} registry fields` : ''}</small></h2>`
     + registryHtml(label => !my || myTypes.has(label)) + `
-    <p class="lead">${w('schemaLead', `A field that appeared (+) or vanished (−) with an empty value in resources the game re-saved: the type's layout changed, nobody edited the resource. An override made before the update is a copy that still has the old layout. A new field that arrives with a value is listed under Systemic changes instead.`)}</p>`
+    <p class="lead">${w('schemaLead', `A field that appeared (+) or vanished (−) with an empty value in resources the game re-saved: the type's layout changed, nobody edited the resource. An override made before the update is a copy that still has the old layout. A new field that arrives with a value is listed under Systemic changes instead. A field the new build no longer declares is listed here whatever it held: the game cannot read it, so an override that still stores it needs nothing re-applied for it.`)}</p>`
     + (h || '<p class="empty">Nothing here matches the filters.</p>'));
 }
 

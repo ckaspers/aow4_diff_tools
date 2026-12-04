@@ -98,6 +98,8 @@ def build_label(game):
         p = os.path.join(game, exe)
         if os.path.exists(p):
             return 'exe of ' + datetime.datetime.fromtimestamp(os.path.getmtime(p)).strftime('%Y-%m-%d')
+    info = os.path.join(game, 'snapshot.json')          # a snapshot as the new side: the build it was taken of
+    if os.path.exists(info): return json.load(open(info)).get('label') or 'unknown build'
     return 'unknown build'
 
 def name_index(packs, cache_dir=None):
@@ -129,10 +131,10 @@ def name_index(packs, cache_dir=None):
 
 # ---- the report model ------------------------------------------------------------
 class Model:
-    def __init__(self, schema, restamp_cosmetic=False):
+    def __init__(self, schema, restamp_cosmetic=False, older=()):
         self.S = schema
         self.restamp_cosmetic = restamp_cosmetic
-        self.D = Decoder(schema)
+        self.D = Decoder(schema, older)
         self.packs = []; self.pack_ix = {}
         self.types = []; self.type_ix = {}
         self.sigs = []; self.sig_ix = {}
@@ -228,8 +230,10 @@ MOD_WORDS = {
     "systemic": "Repeated differences", "minBulk": 10,
     "systemicLead": "Either a pass the mod made on purpose across many resources, or something the game changed after these overrides were made, which the copies now undo. The second kind reads reversed: the copy sets the old value. A difference you do not recognise as your own is the one to look at.",
     "changed": "Overrides",
-    "schemaLead": "Fields that are at their default value on both sides, but are written out in one file and left out of the other. "
-                  "The game reads both the same, so nothing here changes how your mod plays. "
+    "schemaLead": "Fields that are at their default value on both sides, but are written out in one file and left out of the other, "
+                  "and fields your copy still stores that a game update has dropped since, under the name they had, whatever they hold. "
+                  "The game reads a default the same either way and cannot read a dropped field at all (saving the mod in the editor leaves it out), "
+                  "so nothing here changes how your mod plays. "
                   "+ means your copy stores the field and the game's version doesn't; \u2212 means the reverse. "
                   "It usually means the game added or removed the field after you made your copy, or the editor saved the copy differently.",
 }
@@ -245,7 +249,9 @@ def cmd_mod(args):
     acp = open(args.acp, 'rb').read()
     modname, ovs = acpread.mod_overrides(acp)
     print('%s: %d overrides; reading resource names from %d game packs' % (modname, len(ovs), len(packs)), flush=True)
-    M = Model(S, restamp_cosmetic=True)
+    # older builds' schemas name the fields a copy made before an update still stores
+    older = [Schema(p) for p in getattr(args, 'older', None) or [] if os.path.exists(p)]
+    M = Model(S, restamp_cosmetic=True, older=older)
     M.D.names = name_index(packs)
     print('comparing the overrides with the live game', flush=True)
     live_label = 'live (%s)' % build_label(game)
@@ -450,7 +456,9 @@ def cmd_update(args):
     old_label = 'snapshot %s (%s)' % (info.get('label', os.path.basename(old_root.rstrip('/\\'))), info.get('taken', '?')[:10])
     new_label = 'live (%s)' % build_label(args.game)
     old_packs = scan_game(old_content); new_packs = scan_game(new_content)
-    M = Model(S)
+    # the snapshot's own schema names the fields this build dropped, which its resources still store
+    osch = os.path.join(old_root, 'schema_db.json')
+    M = Model(S, older=[Schema(osch)] if os.path.exists(osch) else [])
     M.D.names = name_index(new_packs)
     t0 = time.time()
     all_rel = sorted(set(old_packs) | set(new_packs))
@@ -517,7 +525,6 @@ def cmd_update(args):
         b = open(new_acps[rel], 'rb').read() if rel in new_acps else None
         if a != b: M.acps.append(rel)
     registry = None
-    osch = os.path.join(old_root, 'schema_db.json')
     if os.path.exists(osch):
         registry = registry_diff(json.load(open(osch)), json.load(open(args.schema or os.path.join(HERE, 'schema_db.json'))))
     else:
@@ -616,8 +623,12 @@ def run_mod(cfg, acp, label):
     os.makedirs(cfg['reports'], exist_ok=True)
     name = os.path.splitext(os.path.basename(acp))[0]
     out = os.path.join(cfg['reports'], '%s_vs_live_%s.html' % (safe(name), safe(label)))
-    cmd_mod(A(game=cfg['game'], acp=acp, out=out, schema=None, history=history_dirs(cfg)))
+    cmd_mod(A(game=cfg['game'], acp=acp, out=out, schema=None, history=history_dirs(cfg), older=older_schemas(cfg)))
     return out
+
+def older_schemas(cfg):
+    """the schema each snapshot was taken with, oldest first"""
+    return [p for p in (os.path.join(s, 'schema_db.json') for s in snapshots(cfg)) if os.path.exists(p)]
 
 def history_dirs(cfg):
     """where earlier update reports live: the reports folder plus any listed in config.json"""
@@ -648,7 +659,8 @@ def main():
     if args.cmd == 'mod':
         ensure_schema(cfg, refresh=False)
         if args.acp:
-            if args.out: cmd_mod(A(game=cfg['game'], acp=args.acp, out=args.out, schema=None, history=history_dirs(cfg)))
+            if args.out: cmd_mod(A(game=cfg['game'], acp=args.acp, out=args.out, schema=None, history=history_dirs(cfg),
+                                   older=older_schemas(cfg)))
             else: run_mod(cfg, args.acp, label)
         else:
             acps = mod_acps(cfg)

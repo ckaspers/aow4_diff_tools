@@ -65,6 +65,14 @@ trigger registry gives script function names; enum tables give enum value names.
 TCombatDamageBlock 1..6 Physical, Blight, Shock, Fire, Spirit, Frost; TCombatDefenseBlockMultiplier the
 same two as floats). These are read by size: `guess` takes a stored 1 for a list with one empty entry.
 
+A field id the class no longer declares falls through to an ancestor's field of the same id (the decoder looks
+a field up the class chain, which live data needs: THeroInventoryResourceData's block holds TEObject's 21 and 22).
+So the Decoder takes older builds' schemas (`older`): a field one of them declared and this one does not is named as
+it was then, its owner a `decode.Gone`, and `compare` lists it as layout (`m`) whatever it holds, since the game
+cannot read it. The update report passes the snapshot's own schema, the mod report every snapshot's (the web
+version has none). Without them the Dec 2 update's dropped TGridSkill Voice Over (23) read as TEResource's
+LockedID ("LockedID#2") and put every skill under Re-apply.
+
 ## Editor and game semantics (confirmed by the user)
 
 - A missing field means its **default**, which is not always 0: compare against the schema default
