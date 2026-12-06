@@ -426,7 +426,9 @@ class Enchantments:
                 if not aid:
                     self.warn.append('ability not found in the game: %s' % a['slug']); continue
                 abilities[a['slug']] = sorted(n for n in (g.name(r) for n, r in refs(fields(g.node(aid)).get('Requisites'))) if n in ability_names)
-        for aid in self.granted:    # an enchantment's other modifiers can apply to the ability it gives (Ice Nova)
+        # an enchantment's other modifiers can apply to the ability it gives (Ice Nova); sorted, as a set's order changes
+        # from run to run
+        for aid in sorted(self.granted):
             slug = site_slugs[aid.lower()]
             abilities.setdefault(slug, sorted(n for n in (g.name(r) for n, r in refs(fields(g.node(aid)).get('Requisites'))) if n in ability_names))
         # the abilities' own critical hit chance, every ability of the site's (an item's Trueshot, Bloody Edge)
