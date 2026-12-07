@@ -13,8 +13,20 @@ Writes Data/GEN/HeroItemSources.json:
                Culture Default   a culture's default equipment for its heroes (its Default Equipment)
                Ruler Default     a kind of ruler's (the Wizard King's, the Elder Vampires')
                Faction Mount     the mount a faction's heroes ride: a form's, a form trait's, a Pantheon unlock's
+               Blueprint         a Pantheon hero origin's Item Forge blueprint (name: the origin)
                Ancient Wonder, Cosmic Happening, Oceanic Happening, Quest, Event, World Crisis   a story event's reward
     unsourced  [{id, name, tier}]: the items nothing gives
+    infusions  {upgrade id: {kind, ...}}: what unlocks each Item Forge upgrade of the dump that the forge doesn't offer by itself
+               ("Is Unlockable by default" off). kind:
+               Pantheon          a Pantheon unlock adds it to the forge (name: the unlock)
+               Blueprint         it comes only locked on a Pantheon blueprint, never on another item (on: [{name, item, type,
+                                 origin}]: the blueprint's name, its item in the dump, its Item Forge type, the hero origin)
+               None              nothing unlocks it: the forge never offers it
+
+A Pantheon hero origin (a TPlayerEmpireItem) names its Item Forge Template, a TLordPlayerHeroItemForgeTemplateR: the forge
+offers it as a blueprint, its Item Forge type and the upgrades on it locked ("Unlocks the X blueprint in the Item Forge", its
+text says). The item the origin's loadout gives is that blueprint's, by name. A Pantheon infusion is a TPlayerEmpireItem whose
+Equipment Base Upgrade is the upgrade.
 
 The game draws loot from equipment sets: a set (TEquipmentSet, merged with the others of its SetName) lists items and
 sub-sets by name; a category (TEquipmentCategory) lists sets by name; a loot group (TLootGroup) links categories; a reward
@@ -28,6 +40,7 @@ themselves. A story realm's events and scripts give nothing on a normal map, and
 import argparse, collections, datetime, json, os, re, struct, sys
 
 import aow4diff, alltexts, stale, tooltips
+from ancientwonders import text_of
 from citytree import Game, fields, refs, value, hexid
 from heroskills import Named
 from spells import holders
@@ -196,12 +209,52 @@ def build(game, T, site):
             elif cls not in ('TTriggerR', 'TLordDefinition'):
                 unknown['%s | %s (item)' % (cls, name)] += 1
 
+    infusions, blueprints = forge(game, T, G, site, items, unknown)
+    for rid, src in blueprints: add([rid], src)
+
     out, unsourced = {}, []
     for i in items:
         found = sources.get(rid_of[i['id']])
         if found: out[i['id']] = sorted(found.values(), key=lambda x: (x['kind'], x['name']))
         else: unsourced.append({'id': i['id'], 'name': i['name'], 'tier': i['tier_numerals']})
-    return out, unsourced, unknown
+    return out, unsourced, infusions, unknown
+
+
+def forge(game, T, G, site, items, unknown):
+    """the Pantheon's part in the Item Forge: {upgrade id: what unlocks it} for the upgrades the forge doesn't offer by
+    themselves, and [(item resource, source)] for the items of the blueprints"""
+    read = lambda name: json.load(open(os.path.join(site, 'Data', 'EN', name), encoding='utf-8-sig'))
+    upgrade_of = {hexid(u['resid']): u['id'] for u in read('ItemForgeUpgrades.json')}
+    type_of = {hexid(t['resid']): t['id'] for t in read('ItemForgeTypes.json')}
+    item_by_name = {}
+    for i in items: item_by_name.setdefault(alltexts.plain_name(i['name']).lower(), []).append(i)
+    locked = {r for r in upgrade_of if r in game.raw and value(fields(game.node(r)).get('Is Unlockable by default')) == 'false'}
+    infusions, on, blueprints = {}, collections.defaultdict(list), []
+    for rid in game.of_class('TPlayerEmpireItem'):
+        f = fields(game.node(rid))
+        for n, u in refs(f.get('Equipment Base Upgrade')):
+            if u in upgrade_of: infusions[upgrade_of[u]] = {'kind': 'Pantheon', 'name': G.text(rid) or game.name(rid)}
+        for n, t in refs(f.get('Item Forge Template')):
+            if t not in game.raw: continue
+            origin = G.text(rid) or game.name(rid).split(' - ')[0]
+            name = alltexts.plain_name(text_of(T, t, 'Screen Name Link')) or game.name(t).split(' - ')[0]
+            ups = [u for n, u in refs(fields(game.node(t)).get('Locked Upgrades'))]
+            # the item of the origin's loadout that has the blueprint's name (the Tyrant Knight's is the Tyrant's Shield,
+            # not its Feudal Longsword)
+            given = {x for n, l in refs(f.get('Loadouts')) if l in game.raw for w, m, x in stale.refs(game.node(l))}
+            item = next((i for i in item_by_name.get(name.lower(), []) if hexid(i['resid']) in given), None)
+            if item: blueprints.append((hexid(item['resid']), {'kind': 'Blueprint', 'name': origin}))
+            else: unknown['%s | %s (blueprint without its item)' % (game.name(t), name)] += 1
+            blueprint = {'name': name, 'item': item and item['id'], 'type': next((type_of[u] for u in ups if u in type_of), None),
+                         'origin': origin}
+            for u in ups:
+                if u in locked: on[upgrade_of[u]].append(blueprint)
+    for r in sorted(locked):
+        u = upgrade_of[r]
+        if u in infusions: continue
+        if on[u]: infusions[u] = {'kind': 'Blueprint', 'on': sorted(on[u], key=lambda b: b['name'])}
+        else: infusions[u] = {'kind': 'None'}
+    return dict(sorted(infusions.items())), blueprints
 
 
 def main():
@@ -218,16 +271,18 @@ def main():
     game = Game(cfg, acp)
     texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
     T = alltexts.Texts(game, texts)
-    items, unsourced, unknown = build(game, T, site)
+    items, unsourced, infusions, unknown = build(game, T, site)
     if args.verbose:
         for k, n in sorted(unknown.items()): print('  not a source:', k)
     out = os.path.join(site, 'Data', 'GEN', 'HeroItemSources.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
-                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'items': items, 'unsourced': unsourced},
-                  f, indent=1, ensure_ascii=False)
+                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'items': items, 'unsourced': unsourced,
+                   'infusions': infusions}, f, indent=1, ensure_ascii=False)
         f.write('\n')
-    print('%d items with a source, %d with none -> %s' % (len(items), len(unsourced), out))
+    kinds = collections.Counter(v['kind'] for v in infusions.values())
+    print('%d items with a source, %d with none; infusions: %d Pantheon, %d on a blueprint only, %d never offered -> %s' % (
+        len(items), len(unsourced), kinds['Pantheon'], kinds['Blueprint'], kinds['None'], out))
 
 
 if __name__ == '__main__':
