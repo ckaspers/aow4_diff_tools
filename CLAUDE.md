@@ -14,6 +14,26 @@ from the code: the file formats, the editor's meaning of things, and decisions a
   report (latest snapshot vs live), mod report, new snapshot. Keep at least the two newest
   snapshots: the previous one is the only way to rebuild the last update report.
 
+## Game versions
+
+- A build is labelled `build 127936 (exe of 2026-12-10)` (`build_label`): the build number AOW4.exe stores as text
+  before `AOW4_STEAM` (`exe_build`), the last part of the version patch notes give (1.017.005.127936; the rest is
+  not in the exe), and the exe's date, which is when Steam wrote it on this machine, not the release date. A snapshot
+  folder is the label made safe (`snapshots/build_127936_exe_of_2026-12-10`), reports are named after both labels.
+  Until 2026-12-10 labels were the date alone (`exe of 2026-12-10`, `mark_unmerged` could not order updates by
+  build span); the maintainer's snapshots and reports were then relabelled with their builds, matched to the patch
+  notes by date and content.
+- What a build is: official releases are Steam news posts (Community Announcements) titled "Age of Wonders 4:
+  Manta 1.2.1 Update - 10/12/2026" with a "Game Version: 1.017.005.127936" line: the game's news page on Steam, or
+  the feed `https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=1669000&count=40&maxlength=0&format=json`.
+  Open Beta updates are threads in the Steam Community forum's Open Beta section
+  (`https://steamcommunity.com/app/1669000/discussions/2/`), titled "[Manta 1.2.1] Open Beta Update -
+  V1.017.005.127888 - 04/12/2026" (the newest pinned first). The maintainer plays the Open Beta branch, so most
+  snapshots are betas, and an update report can span several betas that were never snapshotted.
+- The mod report reads every update report directly in `reports/` as its history ("Not merged"). A report across
+  several builds (release to release: `update --old snapshots/<a> --game snapshots/<b> --out reports/releases/...`)
+  goes in `reports/releases/`, which it doesn't read, or it would overlap the step reports.
+
 ## Never commit game data
 
 `snapshots/`, `reports/`, `cache/` hold or are built from Paradox's files and are git-ignored.

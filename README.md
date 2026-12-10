@@ -296,8 +296,10 @@ stacked in that order from the top. Each state (`_DEFAULT`, `_OVER`, `_DOWN`, ..
 * Trigger scripts are rendered from the registry as `Type[Function, args]` pseudo-code; a few
   constructs (variables, some operators) read rougher than in the editor.
 * Tag-filter condition modes are labelled from the editor's strings by best guess.
-* Builds are labelled by the exe date (`exe of 2026-10-16`), so two game updates on the same day
-  share a label: the second one's mod report replaces the first, and `after-update` sees no new build.
+* Builds are labelled by the build number `AOW4.exe` stores and the exe's date (`build 127936 (exe of 2026-12-10)`).
+  The number is the last part of the version the patch notes give (1.017.005.127936); the rest is not in the exe.
+  The date is when Steam wrote the exe on your machine, which can be later than the release. With no `AOW4.exe`
+  (`ResourceED.exe` only) the label is the date alone, and two updates on the same day then share it.
 * Byte-level changes in assets (textures, sounds, FX data) show as "undecoded".
 
 `template.html` is the viewer page from the reports you were sent, with the data swapped in.

@@ -92,12 +92,28 @@ def content_dir(game):
     c = os.path.join(game, 'Content')
     return c if os.path.isdir(c) else game
 
+_BUILDS = {}
+
+def exe_build(path):
+    """the build number AOW4.exe stores as text before its Steam target ('127936', then 'AOW4_STEAM'), or None. It is
+    the last part of the version the patch notes give (1.017.005.127936); the rest is not in the exe"""
+    key = (path, os.path.getsize(path), os.path.getmtime(path))
+    if key not in _BUILDS:
+        b = open(path, 'rb').read()
+        i = b.find(b'\x00AOW4_STEAM\x00')
+        m = re.search(rb'\x00(\d{5,7})\x00+$', b[max(0, i - 32):i + 1]) if i > 0 else None
+        _BUILDS[key] = m.group(1).decode() if m else None
+    return _BUILDS[key]
+
 def build_label(game):
-    """the exe's date: stable whatever can be read, and the game rarely updates twice a day"""
+    """'build 127936 (exe of 2026-12-10)': the build number the exe stores and the exe's date (when Steam wrote it on
+    this machine, not the release date); the date alone where no build number can be read (ResourceED.exe only)"""
     for exe in ('AOW4.exe', 'ResourceED.exe'):
         p = os.path.join(game, exe)
         if os.path.exists(p):
-            return 'exe of ' + datetime.datetime.fromtimestamp(os.path.getmtime(p)).strftime('%Y-%m-%d')
+            date = 'exe of ' + datetime.datetime.fromtimestamp(os.path.getmtime(p)).strftime('%Y-%m-%d')
+            b = exe_build(p) if exe == 'AOW4.exe' else None
+            return 'build %s (%s)' % (b, date) if b else date
     info = os.path.join(game, 'snapshot.json')          # a snapshot as the new side: the build it was taken of
     if os.path.exists(info): return json.load(open(info)).get('label') or 'unknown build'
     return 'unknown build'
@@ -392,7 +408,7 @@ def mark_unmerged(M, reports):
         try: return int(build_of(U.get('new'))) - int(build_of(U.get('old')))
         except ValueError: return 1 << 40
     for U in sorted(reports, key=span):          # the narrowest update first: it names when a change came
-        label = '%s \u2192 %s' % (build_of(U.get('old')), build_of(U.get('new')))
+        label = '%s \u2192 %s' % tuple('build ' + b if b.isdigit() else b for b in (build_of(U.get('old')), build_of(U.get('new'))))
         for r in U['records']:
             if r.get('a') is None: continue
             mr = mine.get((base(U['packs'], r['k']), r['a'], r['b']))
@@ -418,7 +434,7 @@ def mark_unmerged(M, reports):
 def cmd_snapshot(args):
     game = args.game
     content = content_dir(game)
-    label = args.label or re.sub(r'[^\w.-]+', '_', build_label(game).replace('build ', ''))
+    label = args.label or safe(build_label(game))
     dest = os.path.join(args.dest, label)
     if os.path.exists(os.path.join(dest, 'snapshot.json')) and not args.force:
         sys.exit('%s exists already (use --force to overwrite)' % dest)
@@ -466,7 +482,7 @@ def cmd_update(args):
     info = {}
     if os.path.exists(os.path.join(old_root, 'snapshot.json')):
         info = json.load(open(os.path.join(old_root, 'snapshot.json')))
-    old_label = 'snapshot %s (%s)' % (info.get('label', os.path.basename(old_root.rstrip('/\\'))), info.get('taken', '?')[:10])
+    old_label = 'snapshot %s, taken %s' % (info.get('label', os.path.basename(old_root.rstrip('/\\'))), info.get('taken', '?')[:10])
     new_label = 'live (%s)' % build_label(args.game)
     old_packs = scan_game(old_content); new_packs = scan_game(new_content)
     # the snapshot's own schema names the fields this build dropped, which its resources still store
@@ -669,7 +685,7 @@ def main():
     args = ap.parse_args()
     cfg = load_config()
     if getattr(args, 'game', None): cfg['game'] = args.game
-    label = build_label(cfg['game']).replace('build ', '')
+    label = build_label(cfg['game'])
 
     if args.cmd == 'mod':
         ensure_schema(cfg, refresh=False)
