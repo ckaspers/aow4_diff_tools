@@ -80,6 +80,8 @@ details[open] > summary::before { content: "▾"; }
 details > summary .cnt { color: var(--dim); font-variant-numeric: tabular-nums; flex: none; }
 details > summary .sub { color: var(--dim); font-size: 12.5px; margin-left: auto; text-align: right;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+details > summary .name.nw { white-space: nowrap; flex: none; }
+details > summary .sub.why { white-space: normal; text-align: left; flex: 1 1 0; }
 details > .body { padding: 2px 12px 10px 22px; }
 details details { background: transparent; border: 0; border-top: 1px solid var(--line);
   border-radius: 0; margin: 0; }
@@ -913,7 +915,7 @@ function renderMod() {
       const rows = inGroup.filter(x => x.status === status);
       if (!rows.length) continue;
       const [title, c, why] = MOD_TEXT[status];
-      h += det(`<span class="name ${c}">${title}</span><span class="cnt">${num(rows.length)}</span><span class="sub">${esc(why)}</span>`, body => {
+      h += det(`<span class="name nw ${c}">${title}</span><span class="cnt">${num(rows.length)}</span><span class="sub why">${esc(why)}</span>`, body => {
         if (status === 'changed' || status === 'predates') {
           rows.sort((a, b) => typeOf(a).localeCompare(typeOf(b)) || M.records[a.rec].n.localeCompare(M.records[b.rec].n));
           paged(body, rows, x => {
