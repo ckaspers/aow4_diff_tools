@@ -6,7 +6,18 @@ import difflib
 SECTIONS = ('Events', 'Conditions', 'Actions', 'Setups')
 REG = {}        # type id -> (type name, {function id: [name, category, n params]})
 STATEMENT_TYPES = {0, 1, 2, 3, 107}         # Event, Condition, Setup, Action, Input
-OPS = {'0': '==', '1': '!=', '2': '<', '3': '<=', '4': '>', '5': '>='}
+# TTriggerDataComparison's OperatorType, read left to right (worked out from the game's scripts, 2026-12-10). The
+# schema's enum 400a00d (2 <, 3 >, 4 <=, 5 >=) is not this one: the scripts only make sense with these. A count is
+# compared with 0 by 2 (it can't be below 0: "> 0"); Lose Magic Sets subtracts 1 and resets its counter to 0 by 4
+# ("< 0"); a for loop runs from 0 by 4 to its end ("0 < n"); a nearest-structure search keeps a distance by 5 and
+# starts its list over by 4 ("<=", "<"); quests check their points by 3 (">= 350").
+OPS = {'0': '==', '1': '!=', '2': '>', '3': '>=', '4': '<', '5': '<='}
+# a preset left at its default is not stored; the default of TTriggerDataBooleanPreset's Value is true (schema: 1),
+# so a stored false is the only boolean the data holds
+PRESET_DEFAULTS = (('Integer', '0'), ('Float', '0.0'), ('Boolean', 'true'))
+# fields of a trigger data node that are never its value
+NOT_VALUE = {'ParamID', 'FunctionID', 'TypeID', 'Hash', 'DataMap', 'Enabled', 'PredictionType', 'ValidationType',
+             'Internal'}
 
 def fields(node):
     d = {}
@@ -62,8 +73,13 @@ def literal(node):
             if v[0] in ('t', 'v') and lab not in ('TypeID', 'ParamID', 'FunctionID'):
                 return val(v)
         return '{}'
-    if 'Preset' in cls:          # a preset at its default is not stored
-        for k, d in (('Integer', '0'), ('Float', '0.0'), ('Boolean', 'false')):
+    if 'Preset' in cls:
+        # a value stored under a field the schema does not declare for the class: TTriggerDataVariableNamePreset
+        # declares none, and its name decodes under an ancestor's label ("Count")
+        for lab, own, v in node[2]:
+            if lab not in NOT_VALUE and v[0] in ('v', 'r'):
+                return val(v)
+        for k, d in PRESET_DEFAULTS:          # a preset at its default is not stored
             if k in cls: return d
         return "''"
     if cls == 'TTriggerDataEnum': return '0'
@@ -97,6 +113,10 @@ def expr(node):
         args = [expr(k) for k in kids]
         if len(args) == 2: return '%s %s %s' % (args[0], op, args[1])
     args = join_args([k for k in kids if not is_list(k)])
+    lists = [k for k in kids if is_list(k)]
+    if lists:       # a list's filter, e.g. VariableList[LordsCondition]'s conditions, which the count depends on
+        conds = [c for k in lists for c in inline(k)]
+        if conds: args = args + ['where ' + ' and '.join(conds)]
     if fname in ('Preset', 'Value') and len(args) == 1: return args[0]
     if len(args) == 1 and len(kids) == 3 and kids[1][0] == 'o' and kids[1][1] == 'TTriggerDataComparison':
         return args[0]
@@ -106,6 +126,24 @@ def expr(node):
     if tid in STATEMENT_TYPES:
         return '%s[%s]' % (fname, ', '.join(args))
     return '%s[%s]' % (tname, ', '.join([fname] + args))
+
+def inline(lst):
+    """a list's items as expressions on one line; an Or or And block in brackets"""
+    f = fields(lst)
+    objs = fields(f.get('Objects')).get('Objects') if f.get('Objects') else None
+    out = []
+    for it in (objs[1] if objs and objs[0] == 'l' else []):
+        if is_list(it):
+            out.extend(inline(it)); continue
+        tid, tname, fname = names(it)
+        blocks = [k for k in children(it) if is_list(k)]
+        off = '# (disabled) ' if fields(it).get('Enabled') and val(fields(it)['Enabled']) == 'false' else ''
+        if fname in ('Or', 'And') and blocks:
+            inner = [c for b in blocks for c in inline(b)]
+            out.append(off + '(' + (' or ' if fname == 'Or' else ' and ').join(inner) + ')')
+        else:
+            out.append(off + expr(it))
+    return out
 
 def block_lines(lst, ind, out):
     f = fields(lst)
@@ -123,9 +161,8 @@ def statement(it, ind, out):
     if fields(it).get('Enabled') and val(fields(it)['Enabled']) == 'false':
         p += '# (disabled) '
     if fname in ('IfThen', 'IfThenElse') and blocks:
-        conds = []
-        block_lines(blocks[0], 0, conds)
-        out.append(p + 'if ' + (' and '.join(c.strip() for c in conds) or 'True') + ':')
+        conds = inline(blocks[0])           # an Or or And block in brackets, not flattened into the and-list
+        out.append(p + 'if ' + (' and '.join(conds) or 'True') + ':')
         if len(blocks) > 1: block_lines(blocks[1], ind + 1, out)
         if len(blocks) > 2:
             out.append(p + 'else:')
@@ -133,8 +170,8 @@ def statement(it, ind, out):
         return
     if (it[1] or '') == 'TTriggerDataComment':
         out.append(p + '# ' + (literal(it) or '').strip("'")); return
-    if blocks:
-        args = [expr(k) for k in kids if not is_list(k)]
+    if blocks:          # a loop's bound is a comparison between two arguments: ForLoopIncrement[0 < n]
+        args = join_args([k for k in kids if not is_list(k)])
         out.append(p + '%s[%s]:' % (fname or tname, ', '.join(args)))
         for b in blocks: block_lines(b, ind + 1, out)
         return
