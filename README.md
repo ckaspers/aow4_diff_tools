@@ -207,6 +207,8 @@ Sets, repeats kept as they weigh the chances) with the names of each set's units
 their spawn chances from it, so they follow the mod: upstream's copy has the vanilla game's lists.
 It also writes `Data/GEN/all_spawnsets_strategic.json`, every `TUnitPool` (the units an event or a
 world-map spawner fields): its units by Screen Name, and the tag filters, unit upgrades and heroes it draws on.
+An entry whose own tag filter names a single unit by that unit's own tag (`Contains 'Logic.DLC11.Seamare'`, as the
+game adds DLC units to base game pools) counts as that unit; other filters written in an entry are left out.
 
 ## Text icons for a website
 

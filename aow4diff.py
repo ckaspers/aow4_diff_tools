@@ -369,8 +369,18 @@ def build_of(label):
     m = re.search(r'(\d{6,})', label or '')
     return m.group(1) if m else (label or '?')
 
+def flip_lines(lines):
+    """a change's detail lines read the other way: '+' and '-' swapped, in any order (unchanged lines kept)"""
+    out = []
+    for l in lines:
+        s = l.lstrip(' ')
+        out.append(l[:len(l) - len(s)] + {'+': '-', '-': '+'}.get(s[:1], s[:1]) + s[1:])
+    return sorted(out)
+
 def mark_unmerged(M, reports):
-    """flag the changes in this mod report that undo a game change listed in an update report"""
+    """flag the changes in this mod report that undo a game change listed in an update report: an entry added or
+    removed, a value changed, or a change told in +/- lines under a head ("changed", "tag filter changed": a tag
+    list stored empty that gained a tag, Herald of War's Tags on Dec 10), whose lines the copy holds the other way"""
     strip = lambda p: re.sub(r' \[[^\]]*\]', '', p)
     norm = lambda s: s.replace('"', "'")
     base = lambda packs, k: packs[k].rsplit('/', 1)[-1].upper()
@@ -389,15 +399,18 @@ def mark_unmerged(M, reports):
             if mr is None: continue
             for c in r['c']:
                 if c.get('m') or c.get('z'): continue
-                p = strip(c['p']); h = norm(c['d'][0])
+                p = strip(c['p']); h = norm(c['d'][0]); lines = None
                 if h[:2] in ('+ ', '- '):
                     want = ('- ' if h[0] == '+' else '+ ') + h[2:]
                 elif 'o' in c:
                     want = norm('%s -> %s' % (c['n'], c['o']))
+                elif any(x.lstrip(' ')[:1] in '+-' and x.strip() for x in c['d'][1:]):
+                    want, lines = h, flip_lines(norm(x) for x in c['d'][1:])
                 else:
                     continue
                 for mc in mr['c']:
-                    if strip(mc['p']) == p and norm(mc['d'][0]) == want and 'u' not in mc:
+                    if strip(mc['p']) == p and norm(mc['d'][0]) == want and 'u' not in mc and \
+                            (lines is None or sorted(norm(x) for x in mc['d'][1:]) == lines):
                         mc['u'] = label; found.append((mr['n'], mc['p'], label)); break
     return found
 

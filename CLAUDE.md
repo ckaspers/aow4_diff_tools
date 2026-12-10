@@ -132,7 +132,10 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   renders trigger scripts as pseudo-code and diffs them.
 - `acpread.py` reads overrides. `aow4diff.py` commands, `Model`, `cmd_mod`, `cmd_update`,
   `mark_unmerged` (labels mod differences that undo a change listed in an update report in
-  `reports/`).
+  `reports/`: an entry added or removed, a value changed, or a change told in +/- lines under a head, "changed" or
+  "tag filter changed", that the copy holds with + and - swapped. A tag list stored empty that gains a tag is such a
+  "changed" (Herald of War's and Pyremoth's Tags, Dec 10), as was Runesmiths' Incompatible TagFilter on Nov 13: both
+  went unmarked until 2026-12-10). The update report's Re-apply list is by id only and does not read copies.
 - `tooltips.py` tooltip key checks. `stale.py` dead links + "entries only your copy has".
 - `modcompare.py` standalone: two mods, each diffed against the live game with `Model.diff_record`, then lined up
   per change (`slots`: the path, plus the head for a list item added or removed); a script section counts as the
@@ -148,7 +151,14 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   shows it, the lowest of those the text's own resources link to (`Texts.nearest`), else of all, when nothing tells which of several resources is meant. A value guessed so, or by links rather than as the text's own (`tagged` at a depth, up to `NEAREST_DEPTH` 9: an enchantment spell's text reaches its Chilled check 8 links away), or the most common of differing typed-in values (`typed_differ`), marks the text `guessed`; build then takes the numbers the dump's own rendering of the same words shows (`as_rendered`: the one, else the lowest), where it has them. A typed-in or single value stays the live game's (the dump can be older than the mod). Checked 2026-11-24 with a script comparing all.json with the dump by words: 135 of 2697 texts differed, now 43, the chance texts left being other texts with the same words ("+N% Critical Hit Chance") or of another shape. Looking one link further everywhere for the lowest version was tried and dropped: 3 better, 1 worse. `ALLTEXTS_NO_DUMP=1` runs it without the dump's numbers, to judge a rule alone, as the game does until one applies to a unit). `update_site.bat` runs it, then `spawnsets.py`, `citytree.py`, `magicmaterials.py`, `ancientwonders.py`, `worldmap.py`, `spells.py`, `affinityattacks.py`, `unitextras.py`, `enchantments.py`, `heroskills.py`, `heroitems.py`, `statuseffects.py` and `inplay.py`.
 - `checktooltips.py` standalone: a website check in Edge (Playwright, own http server on a free port). Runs every text the site's data holds through `AddTagIconsForStatusEffects` and follows each link as `HandleExtraTooltips` would (concept, ability by slug or name as `lookupStatusEffect`, unit); reports links whose tooltip is the text's own thing, its words, or its name with nearly its words (bag of words, 75%: looser than the site's `LinksElsewhere`, which keeps word order). 0 findings on 2026-11-04.
 - `spawnsets.py` standalone: the website's `Data/GEN/all_spawnsets.json`, every `TUnitCategory` with its sets'
-  unit names (a set is a `TUnitSet` by SetName, or a unit by its DataStoreTag).
+  unit names (a set is a `TUnitSet` by SetName, or a unit by its DataStoreTag). `build_pools` (all_spawnsets_strategic.json,
+  also ancientwonders.py's defenders) reads a pool entry's inline tag filter only when it names one unit by the unit's
+  own tag (`unit_of_filter`: only Unit Logic Tag Book Contains, the units holding them in their Tags or their Unit Type
+  Provider's, which gives the combat roles, share one name, one tag theirs alone, a tag's children counted). The game
+  names DLC units in base game pools so (Logic.DLC11.Seamare), and on 2026-12-10 switched 11 more entries from Unit to
+  this: 76 entries resolve, all to the unit the entry is named for. The rest stay dropped (the 2026-11-16 decision):
+  role and group tags (Scout + CultureBaseUnit matched the Surveyor alone in Tags), Modularity tags, NOT and One or More.
+  Tag-found units come after the ones a pool names, so an event text's enemy stays a pool's own unit.
 - `tmlicons.py` standalone: the game's text icons for the website (`Icons/TML`, `Style/tmlicons.css`); `bc7.py`
   decodes their BC7 atlases. A tag's image id is the atlas record's id + 2 in TML_ICONS, + 1 elsewhere (checked
   against the images' names; the reason is not known). A record's fields 14 and 15 are the image's empty margins
