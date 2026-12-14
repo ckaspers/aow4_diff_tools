@@ -388,6 +388,13 @@ def units_of(props, needed_by):
     return [u['id'] for u in sorted(us.values(), key=lambda u: int(u['tier']))]
 
 
+def every_city(game):
+    """the properties every city has from its Town Hall or Throne: Tier 1 - Unit Production (the culture's units) and the
+    walls' siege towers, no unlock"""
+    return {i for r in game.of_class('TStructureUpgradeR') if re.match(r'Town Hall|Throne City', game.name(r))
+            for k in ('Colony Properties', 'Structure Properties') for n, i in refs(fields(game.node(r)).get(k))}
+
+
 def structure_extras(game, site):
     """what the dump leaves out of every structure (sector upgrades too):
     hidden  resids of those whose Show Prediction is off: the game shows their description alone, without the
@@ -399,8 +406,7 @@ def structure_extras(game, site):
     dump = json.load(open(os.path.join(site, 'Data', 'EN', 'StructureUpgrades.json'), encoding='utf-8-sig'))
     needed_by = units_needing(game, site)
     granted = lambda f: [i for n, i in refs(f.get('Colony Properties')) + refs(f.get('Structure Properties'))]
-    every_city = {i for r in game.of_class('TStructureUpgradeR') if re.match(r'Town Hall|Throne City', game.name(r))
-                  for i in granted(fields(game.node(r)))}
+    city = every_city(game)
     hidden, help_texts, unlocks = set(), {}, {}
     for e in dump:
         rid = hexid(e['resid'])
@@ -408,7 +414,7 @@ def structure_extras(game, site):
         f = fields(game.node(rid))
         if value(f.get('Show Prediction')) == 'false': hidden.add(str(e['resid']))
         if msgid(f.get('Help Text')): help_texts[str(e['resid'])] = msgid(f.get('Help Text'))
-        us = units_of([i for i in granted(f) if i not in every_city], needed_by)
+        us = units_of([i for i in granted(f) if i not in city], needed_by)
         if us: unlocks[str(e['resid'])] = us
     return (sorted(hidden, key=int), dict(sorted(help_texts.items(), key=lambda x: int(x[0]))),
             dict(sorted(unlocks.items(), key=lambda x: int(x[0]))))

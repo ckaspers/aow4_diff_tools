@@ -40,6 +40,8 @@ HAPPENING_GROUP = [(re.compile(r'^Minor Cosmic Happening - (.+?) - Type'), 'Mino
                    (re.compile(r'^(Minor|Major) Oceanic Happening - Type'), 'Oceanic')]
 # happenings outside those families that any game can have: a tome's, a Vision of Ruin's, a realm trait's
 SPECIAL = re.compile(r'Vision of Ruin|^Blood Moon|^Warped Seasons')
+# a story realm's scripts, by their pack
+STORY_SCRIPT = re.compile(r'/Realm_Scripts/')
 # a story realm's checkpoints wear the Constellation type
 HAPPENING_OUT = re.compile(r'^SotAM|^TSR |^AP\d|^ER\d|Finisher')
 # the site's picture for each of the game's five cosmic icons
@@ -134,9 +136,15 @@ def landmarks(game, T, icons, site, warn):
         for n, i in refs(fields(game.node(r)).get('Required Structure Properties')): needed_by.setdefault(i, []).append(unit_of[r])
     picture_of = pictures(site)
     ench_dir, icon_dir = os.path.join(site, 'Icons', 'CombatEnchantments'), os.path.join(site, 'Icons', 'WorldStructures')
+    # a landmark a story realm's script names is the realm's, not a map's: the Leviathan's Eyes, Tail and Tentacles, which
+    # only Secrets of the Archmages' first story realm wakes (its Leviathan Happening). Every landmark has a random map
+    # definition, so that tells nothing
+    from spells import holders    # spells.py imports this module
+    marks = [rid for rid in game.of_class('TStructureR') if game.name(rid).endswith('- Landmark')]
+    held = holders(game, set(marks))
     got = {}
-    for rid in game.of_class('TStructureR'):
-        if not game.name(rid).endswith('- Landmark'): continue
+    for rid in marks:
+        if any(STORY_SCRIPT.search(game.pack.get(h) or '') for h in held.get(rid, ())): continue
         f = fields(game.node(rid))
         name = alltexts.plain_name(text_of(T, rid, 'Screen Name'))
         if name in got: continue    # the Ancient Dragon Hoard's underground copy

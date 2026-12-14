@@ -4,7 +4,8 @@ event or a spawner can pick from, read from the live game with a mod on top if o
 
     python spawnsets.py --site PATH [--out PATH] [--acp MOD.acp | --no-mod]
 
-Each TUnitCategory becomes {"category": its CategoryName, "items": its Sets, "names": the units of each set}. A set
+Each TUnitCategory becomes {"category": its CategoryName, "items": its Sets, then its Sub Categories' (category_sets),
+"names": the units of each set}. A set
 that appears more than once in a category is that much likelier, so items keep their repeats; the site works out the
 chances from them (Data/src/lookuputils.js, ConvertSpawnTable). Several resources can share a category name (Call
 Wild Animal's water animals are two); the site adds them up. names are the units' Screen Names, " / " between the
@@ -17,6 +18,36 @@ import argparse, collections, json, os, re, sys
 
 import aow4diff, tooltips
 from citytree import Game, fields, refs, value, msgid, tags
+
+
+def own_sets(f):
+    """a category's own Sets, repeats kept"""
+    sets = f.get('Sets')
+    return [value(x) for x in sets[1]] if sets and sets[0] == 'l' else []
+
+
+def sub_categories(game, f):
+    """the CategoryNames of a category's Sub Categories"""
+    return [n for n in (value(fields(game.node(i)).get('CategoryName')) for m, i in refs(f.get('Sub Categories')) if i in game.raw) if n]
+
+
+def category_sets(game):
+    """{CategoryName: the sets a summon from it draws from}: those of every category of that name, as the game adds them up,
+    each with its Sub Categories' sets after its own, by their names too. The game draws from them all, which a summon's
+    requisite filter can narrow: Reincarnate's categories of T1 to T4 animals are one category's Sub Categories, each tier's
+    effect taking its tier by a Tier N Requisite; Totem of the Wild draws from its four animals and Call Wild Animal's lists
+    of every land, its effect having no filter"""
+    own, subs = {}, {}
+    for r in game.of_class('TUnitCategory'):
+        f = fields(game.node(r))
+        name = value(f.get('CategoryName'))
+        if not name: continue
+        own.setdefault(name, []).extend(own_sets(f))
+        subs.setdefault(name, []).extend(sub_categories(game, f))
+
+    def drawn(name, seen):
+        return own.get(name, []) + [x for sub in subs.get(name, []) if sub not in seen for x in drawn(sub, seen | {sub})]
+    return {name: drawn(name, {name}) for name in own}
 
 
 def build(game, texts):
@@ -37,12 +68,12 @@ def build(game, texts):
         units = [u for u in (name(i) for n, i in refs(f.get('Units')) if i in game.raw) if u]
         if units: units_of[set_name] = list(dict.fromkeys(units))    # a set wins over a unit's own tag
     out = []
+    by_name = category_sets(game)
     for rid in sorted(game.of_class('TUnitCategory')):
         f = fields(game.node(rid))
         category = value(f.get('CategoryName'))
         if not category: continue
-        sets = f.get('Sets')
-        items = [value(x) for x in sets[1]] if sets and sets[0] == 'l' else []
+        items = own_sets(f) + [x for sub in sub_categories(game, f) if sub != category for x in by_name.get(sub, [])]
         out.append({'category': category, 'items': items,
                     'names': [' / '.join(units_of.get(i) or []) or i.replace('_', ' ').title() for i in items]})
     out.sort(key=lambda e: e['category'])

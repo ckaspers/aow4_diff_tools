@@ -27,6 +27,7 @@ import argparse, bisect, collections, datetime, json, os, re, struct, sys
 
 import aow4diff, alltexts, stale, tooltips
 from ancientwonders import GameIcons, text_of
+from spawnsets import category_sets
 from citytree import Game, fields, refs, names, tags, value, msgid, hexid, units_needing, units_of
 from worldmap import dlc_of, key_of
 
@@ -67,7 +68,7 @@ def resources(node):
             for e in (block[1] if block and block[0] == 'l' else [])]
 
 
-def spawn_categories(game, rid, sets_of, weight_of):
+def spawn_categories(game, rid, sets_of, weight_of, units_of_set=None):
     """(categories, offers) of a spell that summons a unit at random, ([], {}) for the others. categories: the unit
     categories its summon effects name (their CategoryName, all_spawnsets.json's category), reached through its targeters
     and effects. A category the game still has but no effect names is no part of it: Evolved's Raise Undead Army summons
@@ -76,10 +77,14 @@ def spawn_categories(game, rid, sets_of, weight_of):
     has (Call Wild Animal: 4 of the 14 of its default animals). One that offers them all is the player's choice (Call Young
     Dragon, Summon Sprite), and a category of one unit is that unit (Crystallize Essence's Lithorine of each tier). A spell
     that is random anywhere keeps all its categories: Summon Elemental's single spirits tell what each land gives.
+    A unit it summons that spawns units by itself, by an auto spell, gives its spell those spawns: Totem of the Wild spawns
+    a random animal as it is summoned and at the start of its next turns (units_of_set: {set: its units}). The summoned
+    unit's own category is then no part of them, only the units it spawns.
     offers: {category: {"options": how many a recruit offers, "weights": {set: its pick weight where not 100}}}, from the
     recruit's Recruitment Settings (weight_of)
-    sets_of: {CategoryName: its units' sets}, of every category of that name, as the game adds them up"""
-    out, offers, random, seen, todo = [], {}, False, set(), [(rid, 0)]
+    sets_of: {CategoryName: its units' sets}, of every category of that name, as the game adds them up, with their Sub
+    Categories' (spawnsets.category_sets)"""
+    out, offers, random, seen, todo, spawners = [], {}, False, set(), [(rid, 0)], []
     while todo:
         r, depth = todo.pop(0)
         if r in seen or r not in game.raw: continue
@@ -99,8 +104,17 @@ def spawn_categories(game, rid, sets_of, weight_of):
                     offers[category] = {'options': offered, 'weights': weights}
                     if units > offered: random = True
                 elif units > 1: random = True
+                elif units == 1 and 'Summon' in game.cls(r) and units_of_set:
+                    spawners += [u for u in units_of_set.get(sets_of[category][0], []) if u not in spawners]
             elif depth < 5 and re.search(r'Targeter|Effect|Event', game.cls(i)): todo.append((i, depth + 1))
-    return (out, offers) if random else ([], {})
+    out, offers = (out, offers) if random else ([], {})
+    for u in spawners:
+        for n, p in refs(fields(game.node(u)).get('Properties')):
+            if p in game.raw and game.cls(p) == 'TUnitAutoSpellProperty' and p != rid:
+                more, more_offers = spawn_categories(game, p, sets_of, weight_of)
+                out += [c for c in more if c not in out]
+                offers.update(more_offers)
+    return out, offers
 
 
 def pick_weights(game, warn):
@@ -333,11 +347,15 @@ def build(game, T, site, icons, warn):
         return resources(fields(game.node(rid)).get('Cost')), [], 0
 
     weight_of = pick_weights(game, warn)
-    sets_of = {}
-    for r in game.of_class('TUnitCategory'):
+    sets_of = category_sets(game)
+    units_of_set = {}    # a set's units, a unit's DataStoreTag naming it alone
+    for r in game.of_class('TBaseUnitR'):
+        tag = value(fields(game.node(r)).get('DataStoreTag'))
+        if tag: units_of_set.setdefault(tag, [r])
+    for r in game.of_class('TUnitSet'):
         f = fields(game.node(r))
-        sets = f.get('Sets')
-        sets_of.setdefault(value(f.get('CategoryName')), []).extend(value(x) for x in (sets[1] if sets and sets[0] == 'l' else []))
+        us = [i for n, i in refs(f.get('Units')) if i in game.raw]
+        if value(f.get('SetName')) and us: units_of_set[value(f.get('SetName'))] = us
 
     icon_of = learn_icons(game, dump.values(), spell_cost)
     icon_of.update({k: v for k, v in learn_icons(game, siege_dump.values(), siege_cost).items() if k not in icon_of})
@@ -388,7 +406,7 @@ def build(game, T, site, icons, warn):
             written = icons.write(refs(f.get('Large Icon Link')), spell_dir, key)
             icon = 'SpellIcons/' + written if written else None
         came = sources.of(unlock, rid)
-        spawns, offers = spawn_categories(game, rid, sets_of, weight_of)
+        spawns, offers = spawn_categories(game, rid, sets_of, weight_of, units_of_set)
         page, tabs = spell_tabs(plain(kind_html), came)
         if not page:
             warn.append('%s: no page for the kind "%s"' % (name, plain(kind_html)))
