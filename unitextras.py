@@ -1,13 +1,16 @@
 """What the dump leaves out of each unit, for an aow4db-style website, from the live game with the mod: how many
-figures (models) it has, its upkeep when summoned, and what it evolves into.
+figures (models) it has, its upkeep when summoned, what it evolves into, its unit groups, whether it takes the
+faction's form, whether it is a tome unit, whether an exotic mount mounts it, whether its sub-cultures are no more
+than a starting affinity, and whether no player meets it.
 
     python unitextras.py [--site PATH] [--acp MOD.acp | --no-mod]
 
 Writes Data/GEN/UnitExtras.json: {resid: {"figures": n, "summoned_upkeep": "30<mana></mana> 5<influence></influence> ",
-"evolves_into": [unit ids]}}
+"evolves_into": [unit ids], "groups": ["RacialUnit", "DemiGiant", ...], "player_race": true, "tome_unit": true,
+"exotic_mount": true, "no_subculture": true, "unused": true}}
 for every unit of the site's Data/EN/Units.json (resid in decimal, as the dump writes it; the upkeep in the dump's way
-of writing its "upkeep"). The site folder is --site, else config.json's "site"; the mod is --acp, else the first .acp
-in the Mods folder.
+of writing its "upkeep"; the last six only where there are any, or true). The site folder is --site, else
+config.json's "site"; the mod is --acp, else the first .acp in the Mods folder.
 
 Figures: the positions of the formation the unit's Figure Settings name (Formation Link, a TFormationResource's
 Positions); a unit without one is a single figure. In play a faction mount's figure override (cavalry, and with an
@@ -25,15 +28,92 @@ property group there: the Aspirant Knight's promotion is in Horseman - Property 
 (Evolution Target Options; every unit has one). The game draws one of the category's units, which no condition narrows:
 the Wyvern Fledgling becomes a Fire, Frost, Gold or Obsidian Wyvern, the Morning Sprite a Spring or Summer Fairy, the
 Evening Sprite an Autumn or Winter Fairy. The dump's "evolve_target" names only the first.
-"""
-import argparse, json, os, sys
 
-import aow4diff
-from citytree import Game, fields, refs, value, hexid
+Groups: X of each Logic.RequisiteLogic.UnitType.Group.X tag the unit holds, in its own Tags, its Unit Type Provider's
+or a requisite's of its Requisites (a TUnitRequisite's Tags), all of which the game's tag filters read. Giant and
+DemiGiant are the game's giants (Fire, Frost, Rock, Storm) and demigiants (the ogres, trolls, Karagh), its tag filter
+"All Giants and Demigiants Units", which the Giant Kings' menhirs use. A unit type the unit card shows (Fey, Plant,
+Undead...) is a group too, by its requisite. RacialUnit is not the units that take the faction's form: the Magewright
+and the Decaying Zombie lack it, though they take the form and its traits in play (the maintainer, 2026-12-15).
+
+Player race: the unit's Is Player Race Unit, the game's flag for a unit of the faction's people, which takes its form
+and form traits: the culture units but the Observer and Magelock Cannon, and the tome units of the faction's people
+(the Evoker, both zombies, the skeletons, the Great Bombard...), also the Trade Route (the supply routes' caravan) and
+an unused Siege Trebuchet.
+
+Tome unit: the unit holds a TomeOfWonders.Units tag (TomeUnitAstral..., which the game's "All Racial Tome Units" filter
+reads), as the base game's tome units and most of the DLCs' do (the Wavemaster too, of the Pirate Dwelling and the
+Barony); the thorned skeletons have none.
+
+Exotic mount: the unit is one a faction mount (TFactionMount, a race trait's mount) can mount, by its Requisite
+Filter: one of its Required Requisites, all its Must Have and none of its Forbidden. The exotic mounts (Pegasus,
+Griffon, Chariot...) take Cavalry Requisite or Can Be Cavalry Requisite units, not a Has Flying Mount one: the
+cavalry and the units that become cavalry with one (most culture units, the Evoker...). The others (Giant Beetle,
+Camel...) take cavalry alone.
+
+No sub-culture: the dump writes a culture unit once per sub-culture of its culture ("sub_culture_name"), and the
+Architect's are its six starting affinities ("Architects of Order"...), sub-cultures (TFactionPropertyGiver, Type
+SubCulture) that give units no requisite, nor an appearance (Provider) or research (Skill Groups), as every other
+sub-culture does. A unit all of whose sub-cultures (by their Screen Name) give no Unit Requisites is marked.
+
+Unused: nothing in the game fields the unit, no resource holds its id and none but a unit names its DataStoreTag (a
+unit category names units by it), or it is one of citytree.py's UNUSED_UNITS (the maintainer's: the Ram Warship and
+Ballista Warship, which the Shipyard and the Grand Wharf would unlock). Nothing holds the Siege Trebuchet (its figure
+is the Ballista; the Onager, Siege Catapult, has the Trebuchet's and is what Construct Onagers fields) or the Siege
+Vehicle Ballista, nor the class base units, the old Naga units and the formation tests, which the site's own lists
+hide too (the "DEPRECATED UNIT!" passive).
+"""
+import argparse, json, os, re, sys
+
+import aow4diff, tooltips
+from citytree import Game, fields, refs, value, hexid, tags, msgid, UNUSED_UNITS
 from spawnsets import category_sets
+from spells import holders
 
 # the dump's tags for the resources an upkeep names
 TAGS = {'Gold': 'gold', 'Mana': 'mana', 'Imperium': 'influence'}
+GROUP = 'Logic.RequisiteLogic.UnitType.Group.'
+
+
+def unit_tags(game, f):
+    """the tags the unit (its fields f) holds: its Tags, its Unit Type Provider's and its requisites'"""
+    held = set(tags(f.get('Tags')))
+    for n, i in refs(f.get('Unit Type Provider')) + refs(f.get('Requisites')):
+        if i in game.raw: held |= set(tags(fields(game.node(i)).get('Tags')))
+    return held
+
+
+def mount_filters(game):
+    """each faction mount's Requisite Filter: (any of, all of, none of), sets of requisite ids"""
+    out = set()
+    for r in game.of_class('TFactionMount'):
+        f = fields(fields(game.node(r)).get('Requisite Filter'))
+        out.add(tuple(frozenset(i for n, i in refs(f.get(k))) for k in ('Required Requisites', 'Must Have Requisites', 'Forbidden Requisites')))
+    return out
+
+
+def affinity_subcultures(game, texts):
+    """a sub-culture's Screen Name -> whether it gives units nothing (no Unit Requisites): the Architect's starting
+    affinities"""
+    out = {}
+    for r in game.of_class('TFactionPropertyGiver'):
+        f = fields(game.node(r))
+        if value(f.get('Type')) != 'SubCulture': continue
+        name = re.sub(r'\^\w*', '', texts.get(msgid(f.get('Screen Name')) or '') or '').strip()
+        if name: out[name] = not refs(f.get('Unit Requisites'))
+    return out
+
+
+def unfielded(game, rids):
+    """the units of rids nothing in the game fields: no resource holds the id (a unit set, a culture's unlocks, a spell's
+    summon...) and none but a unit names its DataStoreTag (a unit category names a unit by it, spawnsets.category_sets;
+    a unit's own is the tag of its definition, and the Miniature Ship has the Ram Warship's)"""
+    held = holders(game, rids)
+    lone = [r for r in rids if not held.get(r)]
+    tag_of = {r: value(fields(game.node(r)).get('DataStoreTag')) for r in lone}
+    if not lone: return set()
+    data = b'\0'.join(raw for r, raw in game.raw.items() if game.cls(r) != 'TBaseUnitR')
+    return {r for r in lone if not (tag_of[r] and re.search(re.escape(tag_of[r].encode()) + rb'(?![A-Za-z0-9_])', data))}
 
 
 def positions(game, rid):
@@ -69,9 +149,15 @@ def evolve_properties(game, rid):
     return out
 
 
-def build(game, site):
+def build(game, site, texts):
     units = json.load(open(os.path.join(site, 'Data', 'EN', 'Units.json'), encoding='utf-8-sig'))
     out, warn = {}, []
+    mounts = mount_filters(game)
+    bare = affinity_subcultures(game, texts)
+    subs = {}   # resid -> the dump's sub-cultures of it
+    for u in units:
+        if 'sub_culture_name' in u: subs.setdefault(str(u['resid']), set()).add(u['sub_culture_name'])
+    for s in sorted({s for v in subs.values() for s in v} - set(bare)): warn.append('sub-culture not in the game: %s' % s)
     # a category's units: those of its sets (a TUnitSet by SetName, or a unit by its DataStoreTag), spawnsets.category_sets
     set_units = {}
     for r in game.of_class('TBaseUnitR'):
@@ -83,6 +169,7 @@ def build(game, site):
         if value(f.get('SetName')) and us: set_units[value(f.get('SetName'))] = us
     sets_of = category_sets(game)
     id_of = {hexid(u['resid']): u['id'] for u in units}
+    lone = unfielded(game, [r for r in id_of if r in game.raw and game.cls(r) == 'TBaseUnitR'])
     for u in units:
         resid = str(u['resid'])
         if resid in out: continue
@@ -116,6 +203,16 @@ def build(game, site):
         if into: e['evolves_into'] = into
         if into[:1] != ([u['evolve_target']] if u.get('evolve_target') else []):
             warn.append('%s: evolves into %s, the dump says %s' % (u['id'], into, u.get('evolve_target')))
+        held = unit_tags(game, f)
+        g = sorted(t[len(GROUP):] for t in held if t.startswith(GROUP))
+        if g: e['groups'] = g
+        if value(f.get('Is Player Race Unit')) == 'true': e['player_race'] = True
+        if any(t.startswith('TomeOfWonders.Units.') for t in held): e['tome_unit'] = True
+        req = {i for n, i in refs(f.get('Requisites'))}
+        if any((not anyof or req & anyof) and allof <= req and not req & noneof for anyof, allof, noneof in mounts):
+            e['exotic_mount'] = True
+        if resid in subs and all(bare.get(s) for s in subs[resid]): e['no_subculture'] = True
+        if rid in lone or u['id'] in UNUSED_UNITS: e['unused'] = True
         out[resid] = e
     return out, warn
 
@@ -130,7 +227,7 @@ def main():
     site = args.site or cfg.get('site')
     if not site: sys.exit('which website? pass --site or set "site" in config.json')
     acp = None if args.no_mod else args.acp or (aow4diff.mod_acps(cfg) or [None])[0]
-    out, warn = build(Game(cfg, acp), site)
+    out, warn = build(Game(cfg, acp), site, tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else ''))
     path = os.path.join(site, 'Data', 'GEN', 'UnitExtras.json')
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(out, f, indent=1)
@@ -145,6 +242,14 @@ def main():
     id_of = {str(u['resid']): u['id'] for u in json.load(open(os.path.join(site, 'Data', 'EN', 'Units.json'), encoding='utf-8-sig'))}
     several = ['%s (%d)' % (id_of[r], len(e['evolves_into'])) for r, e in out.items() if len(e.get('evolves_into', [])) > 1]
     print('  evolve: %d units, into more than one: %s' % (sum('evolves_into' in e for e in out.values()), ', '.join(several)))
+    count = {}
+    for e in out.values():
+        for x in e.get('groups', []): count[x] = count.get(x, 0) + 1
+    print('  groups:', ', '.join('%s %d' % kv for kv in sorted(count.items())))
+    print('  player race: %d units; tome unit: %d' % (sum('player_race' in e for e in out.values()), sum('tome_unit' in e for e in out.values())))
+    print('  exotic mount: %d units; no sub-culture: %s' % (sum('exotic_mount' in e for e in out.values()),
+                                                           ', '.join(sorted({id_of[r] for r, e in out.items() if 'no_subculture' in e}))))
+    print('  unused: %s' % ', '.join(sorted(id_of[r] or '(%s)' % r for r, e in out.items() if 'unused' in e)))
     for w in warn: print('  ', w)
 
 

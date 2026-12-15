@@ -22,7 +22,8 @@ Tome signature skills' Fire Hex, Mass Plague, Renew...).
 It is in play unless every way up ends in something no player meets:
     - a hero skill Data/GEN/HeroSkillSources.json leaves out (the old Dragon Lord Auras, "HS - ... DISABLED")
     - a spell Data/GEN/SpellBook.json leaves out (the Empire Tree's Rites)
-    - a deprecated unit (the "DEPRECATED UNIT!" passive)
+    - a deprecated unit (the "DEPRECATED UNIT!" passive), or one nothing in the game fields (Data/GEN/UnitExtras.json's
+      unused, unitextras.py: the Siege Trebuchet, the warships)
     - a story realm (its pack is a StoryRealm or Base_<Affinity>Realm one; not the handcrafted regions' TSR_ packs, which
       normal realms have)
     - a resource the game's files name as unused (DISABLED, Invalid, DEPRECATED, Test, Cheat Script...); not "Dummy": a
@@ -67,9 +68,11 @@ class InPlay:
         read = lambda *p: json.load(open(os.path.join(site, *p), encoding='utf-8-sig'))
         # what the website already judges: (in play, what it is)
         self.judged = {}
+        unused = {r for r, e in read('Data', 'GEN', 'UnitExtras.json').items() if e.get('unused')}
         for u in read('Data', 'EN', 'Units.json'):
             dead = u['id'] in ('fracture', 'townsman') or any(x['slug'] in DEPRECATED_PASSIVES for x in u['primary_passives'])
-            self.judged[hexid(u['resid'])] = (not dead, ('Deprecated unit: ' if dead else 'Unit: ') + (u['name'] or u['id']))
+            what = 'Deprecated unit: ' if dead else 'Unused unit: ' if str(u['resid']) in unused else 'Unit: '
+            self.judged[hexid(u['resid'])] = (what == 'Unit: ', what + (u['name'] or u['id']))
         out = {s['id'] for s in read('Data', 'GEN', 'HeroSkillSources.json')['left_out']}
         for s in read('Data', 'EN', 'HeroSkills.json'):
             if s.get('resid'):
