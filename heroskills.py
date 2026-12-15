@@ -9,6 +9,7 @@ Writes Data/GEN/HeroSkillSources.json:
               affinity skill. kind: Ascension, Secret Spell, Training Camp, Ruler Background, Ancient Wonder,
               Cosmic Happening, Oceanic Happening, Quest, Event, Hero, Infusion, Signature, Ruler
     left_out  [{id, name, group, why}]: the dump's skills no player can get, which the old Skill List showed
+    texts     {skill resid: text}: a signature skill's own text where the dump gives it none (signature_texts)
 
 The dump's skills (Data/EN/HeroSkills.json) are in a class's or ruler's skill tree (a THeroSkillTreeR holds them), signature
 skills (offered by the hero's property), affinity skills (offered by the empire's affinity: nothing holds their id), or
@@ -132,6 +133,25 @@ def build(game, T, site):
     return sources, left_out
 
 
+def signature_texts(game, T, site):
+    """{resid: text} of the signature skills the dump gives no text, only their ability, that have one of their own: the
+    text the game shows when one is offered, before what it unlocks. The ability tells less: Elder of Shadow's says only
+    "Whenever a unit is slain, this unit heals for 10 Temporary Hit Points", its own text the +20 Hit Points, +1 Defense and
+    +1 Resistance too; a Giant King's rune's says nothing of its Mana upkeep. Each skill's text is filled in with its own
+    values, as the runes share theirs: Reflecting Rune adds 10 Mana in the first slot, 20 in the third. Keyed by resid, as
+    the dump's ids are not all unique. As the game shows it, slips included: Paragon of Materium's links the Materium
+    Dedication's text (+1 Defense, which Initiate, Adept and Master give), not its own (+1 Retaliation Attack)"""
+    skills = json.load(open(os.path.join(site, 'Data', 'EN', 'HeroSkills.json'), encoding='utf-8-sig'))
+    out = {}
+    for s in skills:
+        if s['type'] != 'signature' or s.get('description'): continue
+        rid = hexid(s['resid'])
+        if rid not in game.raw: continue
+        text = text_of(T, rid, 'Screen Description')
+        if plain(text): out[str(s['resid'])] = text
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--site', help='the website\'s folder (default: "site" in config.json)')
@@ -146,13 +166,16 @@ def main():
     texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
     T = alltexts.Texts(game, texts)
     sources, left_out = build(game, T, site)
+    own_texts = signature_texts(game, T, site)
     out = os.path.join(site, 'Data', 'GEN', 'HeroSkillSources.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
-                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'skills': sources, 'left_out': left_out},
+                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'skills': sources, 'left_out': left_out,
+                   'texts': own_texts},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
-    print('%d skills outside the trees given by something, %d left out -> %s' % (len(sources), len(left_out), out))
+    print('%d skills outside the trees given by something, %d left out, %d signature skills\' own texts -> %s'
+          % (len(sources), len(left_out), len(own_texts), out))
 
 
 if __name__ == '__main__':
