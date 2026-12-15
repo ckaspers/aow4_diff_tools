@@ -11,6 +11,7 @@ How a text is written for the site:
     {GLOBAL.XConcept.Hyperlink}, {GLOBAL.XConcept}   the concept's own Hyperlink text ("[gold/] [hyperlink,...]Gold[/hyperlink]")
     {GLOBAL.XConcept.Name}                           its Title
     {GLOBAL.PROPERTIES.TAG.Hyperlink} (UNITS, ...)   [hyperlink,GLOBAL.PROPERTIES.TAG]<the Screen Name of the resource tagged TAG>[/hyperlink]
+                                                     (of several, the game's: Texts.in_group)
     {LOC.MSGID}                                      that text
     {key}                                            the value typed into the text link, else <eventColor>{key}</eventColor>
     {TAG>Field}, {TAG>AREA>Radius}                   the field of the resource with that DataStoreTag (or its default) when
@@ -288,6 +289,17 @@ NOT_ICONS = {'br', 'bullet', 'bulletlist'}
 # its Chilled check through targeter, effect, side property, unit upgrade, group, modifier property and modifier
 NEAREST_DEPTH = 9
 
+# what each library of {GLOBAL.<library>.<tag>} holds: of the resources sharing a tag, the one of that kind names the
+# link (a Lightning Evoker's skill and its Lightning Evocation share HS_MAGE_LIGHTNING_EVOKER: the property's name is
+# "Lightning Evocation", as the game shows it)
+GROUP_KINDS = {
+    'PROPERTIES': ('TBaseProperty', 'TUnitAbilityModifier'), 'UNITS': ('TBaseUnitR',),
+    'EQUIPMENT': ('TBaseEquipmentResource',), 'EQUIPMENT_UPGRADES': ('TEquipmentUpgradeR',),
+    'SKILLS': ('TBaseHeroSkill',), 'SPECIAL_OPERATIONS': ('TSpecialOperationR',), 'STRUCTURES': ('TStructureR',),
+    'STRUCTURE_UPGRADES': ('TStructureUpgradeR',), 'DEFENSES': ('TUnitDefenseMode',), 'PICKUPS': ('TPickupR',),
+    'SIEGE_PROJECTS': ('TSiegeProjectR',), 'TOKENDEFINITION': ('TTokenDefinition',), 'TOKENSETBONUS': ('TTokenSetBonus',),
+}
+
 
 def plain_name(s):
     """a name without the game's grammar marks ("Arcanium Ore^ns")"""
@@ -300,6 +312,8 @@ class Texts:
         learn_counted(texts)
         self.stats = collections.Counter()
         self.unresolved = collections.Counter()
+        # True: a stored value only from the resources the text's own reach (see stored)
+        self.reach_only = False
         print('indexing the game\'s resources...', flush=True)
         # which resources hold a text id or a tag: a decode is slow, a byte search is not
         want = {m.encode() for m, s in texts.items() if needs_resource(s)}
@@ -445,12 +459,23 @@ class Texts:
         name = self.link_text(rid, 'Title String', 'Screen Name', 'Name String')
         return '[hyperlink,GLOBAL.%s]%s[/hyperlink]' % (key, plain_name(name) if name else '{GLOBAL.%s}' % key)
 
+    def in_group(self, group, tag):
+        """the resources with DataStoreTag tag a {GLOBAL.<group>.<tag>} link names, the one the game takes first: of
+        the library's kind (GROUP_KINDS), the lowest id. Athletics, a form trait, and Very Fast Movement share
+        VERY_FAST_MOVEMENT: the game names it Very Fast Movement, 000003E3 before 0000048B, as the dump does 27 of the 29
+        properties sharing a tag (Lightning Evocation goes by the kind; of Summon Animal it doesn't tell)"""
+        found = self.tagged_all(tag)
+        kinds = GROUP_KINDS.get(group, ())
+        S = self.game.S
+        fits = lambda r: any(S.isa(aow4diff.res_head(self.game.raw[r])[0], k) for k in kinds)
+        return sorted(found, key=lambda r: (not fits(r), r))
+
     def grouped(self, group, tag, part):
         """{GLOBAL.PROPERTIES.<tag>} and the like: the resource with that DataStoreTag, by its Screen Name (a pickup's is
         ScreenName: Mating Season's "Water egg pickup guarded" is an Egg)"""
-        # named after the first of the resources with that tag: its own values only when it is the only one ("2 Extra
+        # named after the one the game takes (in_group): its own values only when it is the only one ("2 Extra
         # Retaliations" and "Extra Retaliation" share EXTRA_RETALIATION)
-        found = self.tagged_all(tag)
+        found = self.in_group(group, tag)
         name = next((n for n in (self.link_text(r, 'Screen Name', 'Name', 'Title String', 'ScreenName', own=len(found) == 1) for r in found)
                      if n is not None), None)
         if name is None:
@@ -479,8 +504,11 @@ class Texts:
         """{TAG>Field} or {TAG>AREA>Radius}: the field of the resource with that DataStoreTag, when it holds one
         clear number. Of several resources sharing the tag, the text's own; when nothing tells which they are versions
         of one effect, and it shows the lowest, as the game does until one applies to a unit (a Single Shot attack's
-        enhanced form uses a higher one)."""
+        enhanced form uses a higher one). With reach_only, none when no resource with the tag is the text's own or one
+        they link to, as the game shows it: Paragon of Materium's text is the Materium Dedication's, "+{HS_DEDICATION_
+        MATERIUM_MOD>BONUS>DEFENSE>Armor} Defense", whose property the skill does not link: the game's "+ Defense"."""
         tag = key.strip('{}').split('>')[0]
+        if self.reach_only and context and not self.nearest(tag, context): return ''
         rid = self.tagged(tag, context)
         v = self.stored_in(rid, key) if rid else None
         if v is not None: return v
@@ -753,7 +781,7 @@ def build_grouped(texts_of, texts, out, site, libraries, write_icons=True):
     made, icons = 0, 0
     for key in sorted(linked):
         group, tag = key.split('.')[1:]
-        tagged = texts_of.tagged_all(tag)
+        tagged = texts_of.in_group(group, tag)
         rid = next(iter(tagged), None)
         if not rid: continue
         name = texts_of.link_text(rid, 'Screen Name', 'Name', 'Title String', 'ScreenName')
@@ -771,7 +799,8 @@ def build_grouped(texts_of, texts, out, site, libraries, write_icons=True):
                     rid, name, description = other, other_name, text
                     break
         # without the icon of its kind: "[conduit/] Altar of Marching Gloom" is the Altar of Marching Gloom
-        name = plain_name(re.sub(r'<[^>]+>|\[/?hyperlink[^\]]*\]|\[\w+/\]', '', name))
+        # its counted word as the game counts it: "+1 <<m:Retaliation Attack>>" is +1 Retaliation Attack
+        name = plain_name(re.sub(r'<[^>]+>|\[/?hyperlink[^\]]*\]|\[\w+/\]', '', many(name)))
         if not name or name.lower() in abilities: continue
         description = site_markup(description).replace('\0', '<eventColor>{').replace('\1', '}</eventColor>')
         if not description.strip(): continue

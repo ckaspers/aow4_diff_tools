@@ -10,6 +10,8 @@ Writes Data/GEN/HeroSkillSources.json:
               Cosmic Happening, Oceanic Happening, Quest, Event, Hero, Infusion, Signature, Ruler
     left_out  [{id, name, group, why}]: the dump's skills no player can get, which the old Skill List showed
     texts     {skill resid: text}: a signature skill's own text where the dump gives it none (signature_texts)
+    unlocked_by  {skill resid: [{text} or {skill}]}: what a hero needs before the game offers a signature skill
+              (unlock_requirements)
 
 The dump's skills (Data/EN/HeroSkills.json) are in a class's or ruler's skill tree (a THeroSkillTreeR holds them), signature
 skills (offered by the hero's property), affinity skills (offered by the empire's affinity: nothing holds their id), or
@@ -22,7 +24,7 @@ import argparse, collections, datetime, json, os, re, sys
 
 import aow4diff, alltexts, tooltips
 from ancientwonders import text_of
-from citytree import Game, fields, msgid, hexid
+from citytree import Game, fields, msgid, hexid, refs, value
 from spells import holders
 
 # what holds a skill without giving it: another skill (an old tree's prerequisite), an effect
@@ -147,8 +149,49 @@ def signature_texts(game, T, site):
         if s['type'] != 'signature' or s.get('description'): continue
         rid = hexid(s['resid'])
         if rid not in game.raw: continue
-        text = text_of(T, rid, 'Screen Description')
+        # a value only from the skill's own resources, as the game fills it: Paragon of Materium's "+ Defense"
+        T.reach_only = True
+        try: text = text_of(T, rid, 'Screen Description')
+        finally: T.reach_only = False
         if plain(text): out[str(s['resid'])] = text
+    return out
+
+
+def unlock_entries(node):
+    """the TUnlockSettings in an Unlock Requirements"""
+    if not node: return []
+    if node[0] == 'o':
+        own = [fields(node)] if node[1] == 'TUnlockSettings' else []
+        return own + [e for l, o, v in node[2] for e in unlock_entries(v)]
+    if node[0] == 'l': return [e for x in node[1] for e in unlock_entries(x)]
+    return []
+
+
+def unlock_requirements(game, T, site):
+    """{resid: [requirement]}: what the game asks of a hero before it offers a signature skill, as its tooltip ends
+    "Unlocked by:" with it. An affinity at a level, {text}: the number and the affinity's own link ("8 [Materium icon]
+    Materium Affinity": Initiate, Adept, Master and Paragon of an affinity ask 1, 3, 6 and 8 of it). Or another signature
+    skill, {skill: resid}: Cosmic Caster and Havoc Caster ask for Madcaster, Elite March for Gravemarch. From each skill's
+    Unlock Requirements"""
+    skills = json.load(open(os.path.join(site, 'Data', 'EN', 'HeroSkills.json'), encoding='utf-8-sig'))
+    out = {}
+    for s in skills:
+        if s['type'] != 'signature': continue
+        rid = hexid(s['resid'])
+        if rid not in game.raw: continue
+        reqs = []
+        for e in unlock_entries(fields(game.node(rid)).get('Unlock Requirements')):
+            kind = value(e.get('Entry Type'))
+            if kind == 'Affinity':
+                affinity = refs(e.get('Affinity Definition'))
+                if affinity and affinity[0][1] in game.raw:
+                    reqs.append({'text': '%s %s' % (value(e.get('Required Value')), text_of(T, affinity[0][1], 'Hyperlink'))})
+            elif kind == 'Base Hero Skill':
+                skill = refs(e.get('Base Hero Skill'))
+                if skill: reqs.append({'skill': int(skill[0][1], 16)})
+            else:
+                print('  %s: an unlock requirement the site does not show (%s)' % (s['name'], kind))
+        if reqs: out[str(s['resid'])] = reqs
     return out
 
 
@@ -167,15 +210,16 @@ def main():
     T = alltexts.Texts(game, texts)
     sources, left_out = build(game, T, site)
     own_texts = signature_texts(game, T, site)
+    unlocked_by = unlock_requirements(game, T, site)
     out = os.path.join(site, 'Data', 'GEN', 'HeroSkillSources.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
                    'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'skills': sources, 'left_out': left_out,
-                   'texts': own_texts},
+                   'texts': own_texts, 'unlocked_by': unlocked_by},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
-    print('%d skills outside the trees given by something, %d left out, %d signature skills\' own texts -> %s'
-          % (len(sources), len(left_out), len(own_texts), out))
+    print('%d skills outside the trees given by something, %d left out, %d signature skills\' own texts, %d with an unlock'
+          ' requirement -> %s' % (len(sources), len(left_out), len(own_texts), len(unlocked_by), out))
 
 
 if __name__ == '__main__':
