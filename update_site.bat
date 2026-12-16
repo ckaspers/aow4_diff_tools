@@ -1,5 +1,5 @@
 @echo off
-rem After a new DUMPALL dump is copied into the website: its texts, unit categories, city tree, magic materials, ancient wonders, world map sites, spells, the tomes' units, Architect attacks, units' figures and summoned upkeep, unit enchantments, hero skills' and items' sources, status effects and what of the abilities no player meets, from the
+rem After a new DUMPALL dump is copied into the website: its texts, unit categories, city tree, magic materials, ancient wonders, world map sites, spells, the tomes' units, Architect attacks, units' figures, upkeep and medals, the free cities' upgrade sets, the Archon Prophecy's Visions, unit enchantments, hero skills' and items' sources, status effects and what of the abilities no player meets, from the
 rem live game with the mod; and the share links' lookup lists, from the dump. In this order: alltexts.py leaves the abilities abilities.py writes out of the concept
 rem tooltips.
 cd /d "%~dp0"
@@ -18,6 +18,8 @@ where py >nul 2>nul && set PY=py -3
 %PY% tomeunits.py || goto failed
 %PY% affinityattacks.py || goto failed
 %PY% unitextras.py || goto failed
+%PY% freecities.py || goto failed
+%PY% prophecies.py || goto failed
 %PY% enchantments.py || goto failed
 %PY% heroskills.py || goto failed
 %PY% heroitems.py || goto failed
