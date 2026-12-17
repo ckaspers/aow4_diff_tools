@@ -1,11 +1,13 @@
 """The Archon Prophecy's Visions, for an aow4db-style website's Prophecy tab (Empire menu): what each reading of a Vision
-asks and what its completion gives, from the live game with the mod.
+gives as it begins, asks and gives on completion, from the live game with the mod.
 
     python prophecies.py [--site PATH] [--acp MOD.acp | --no-mod]
 
 Writes Data/GEN/Prophecies.json: {"vision_of_destiny_nature": {"quest": "Prophecy Trait Quest - Destiny of Nature: Quest",
+"start": [{"text": msgid, "html": "<eventColor>{PlayerLeader}</eventColor> gains +2 ..."}],
 "objectives": [{"text": msgid, "count": 500}, {"text": "QUESTOBJECTIVES@TEXT@INCREASE_EMPIRE_ATTRIBUTE_VALUE",
-"html": "Increase Nature Affinity", "count": 8}], "rewards": [{"text": msgid}, {"text": msgid, "html": "All cities gain
+"html": "Increase Nature Affinity", "count": 8}], "defenders": [[{"unit": resid, "count": 3}]] (Reclamation of Promise
+alone), "rewards": [{"text": msgid}, {"text": msgid, "html": "All cities gain
 <mana></mana> [hyperlink,GLOBAL.ManaConcept]Mana[/hyperlink] income equal to 50% of ..."}],
 "granted": [{"name": msgid, "description": msgid}], "military_aid": [name id]}}, keyed by the site's ids of the
 readings (FactionCreation.json's SubSociety entries: vision_of_<vision>_<affinity>). A text the event fills in with
@@ -16,6 +18,20 @@ the first .acp in the Mods folder.
 
 A reading is a quest one of the Visions' opening events starts (Prophecy Trait Event - Visions of Destiny #01 -
 Opening, of Promise, of Ruin; a button per affinity), its affinity the quest's icon's.
+
+Start ("start", before "objectives"): the lines the reading's button and its quest's Intro event show, and those of the
+macros they run (TTriggerMacroAction, as "Core Action: Affinity Reward - Nature +1"), what the reading gives as it
+begins: its affinity ("{PlayerLeader.Name} gains +2 Order Affinity.", Vision of Promise and Ruin +1), Desolations of
+Magic's "Gain 10 Mana per turn.", War's 20 Draft, Death's 5 Souls, Construction of Promise's 10 City Stability per
+Magic Material, and the unit Conquest and Reclamation of Promise give ("You gain a {EventUnit.Name} of the
+{EventRace.Name}.": a Paladin, a Glade Runner; the unit the script puts in EventUnit, linked by its DataStoreTag). Not
+the Vision's offer of the path ("@INTRODUCTION@": "The Prophecy will set your {EventRace} on a path to Nature.", or why
+a button is unavailable), nor the quest's acceptance. The event's names are left as the site's event texts leave them
+({PlayerLeader}, {EventRace}).
+
+Defenders ("defenders", after "objectives"): the armies the Intro event spawns, each list of its actions that spawn
+one unit each, as [{"unit": resid, "count": n}]: Reclamation of Promise's ruins, a Fire Dragon with 3 Fire and 2 Bone
+Wyverns, a Balor's, or a Horned God's, as a roll of 0 to 2 picks (RandomRuinSpawn).
 
 Objectives: the quest's Objective Settings in order, each its Objective Description, else the text the quest's Intro
 event's script gives it (Reclamation of Promise's "0/1 City Raised at the Ruins"), else the game's text for its kind
@@ -53,6 +69,12 @@ KIND_TEXT = {'TQuestObjectiveIncreaseEmpireAttributeSettings': 'QUESTOBJECTIVES@
 COUNTS = ['Required Points', 'Required Value', 'Required Heroes', 'Num Operation Points']
 # a placeholder the game fills from the event, not from the line's values
 EVENT_KEYS = {'EventRace', 'EventCity', 'EventHouse', 'PlayerLeader'}
+# the event's names a starting line asks for, left as the site's event texts leave them ("{PlayerLeader}"), not spaced
+# as all.json's are ("Player Leader gains +1 Order Affinity.", "You gain a Event Unit of the Event Race.")
+SCRIPT_NAMES = {'{PlayerLeader.Name}': '\0PlayerLeader\1', '{EventRace.Name}': '\0EventRace\1'}
+# a quest's acceptance, which its intro event's button says, and the message of the Declare War macro the Conquest of
+# Promise's intro runs for when the free city is a vassal ("you must instead declare war on their overlord")
+START_SKIP = {'TRIGGER@TOOLTIP@ACCEPT_QUEST', 'DIPLOMACY@CONFIRM_DECLAREWAR@REFERENCED'}
 
 
 def walk(node, fn):
@@ -75,8 +97,17 @@ def linked(node):
     return [value(fields(n).get('ID')) for n in of_class(node, 'TTriggerDataResourceLinkEx')]
 
 
+def presets(node):
+    """the values a prediction passes its line, in order: integers, and numbers typed as strings (Desolations of Magic's
+    "Gain {amount} Mana per turn." passes "10")"""
+    out = []
+    walk(node, lambda n: out.append(value(fields(n).get('Value') if n[1] == 'TTriggerDataIntegerPreset' else fields(n).get('String')))
+         if n and n[0] == 'o' and n[1] in ('TTriggerDataIntegerPreset', 'TTriggerDataStringPreset') else None)
+    return out
+
+
 def predictions(node):
-    """each prediction text of a script's actions, once, with its integer values: [(msgid, [value])]"""
+    """each prediction text of a script's actions, once, with its values: [(msgid, [value])]"""
     out, seen = [], set()
     for action in of_class(node, 'TTriggerData'):
         if 'PredictionType' not in fields(action): continue
@@ -85,7 +116,62 @@ def predictions(node):
             mid = msgid(fields(item).get('field_0')) if item else None
             if not mid or mid in seen: continue
             seen.add(mid)
-            out.append((mid, [value(fields(n).get('Value')) for n in of_class(p, 'TTriggerDataIntegerPreset')]))
+            out.append((mid, presets(p)))
+    return out
+
+
+def macro_predictions(game, node, seen=None):
+    """the prediction texts of a script and of the macros it runs, theirs after its own (a Vision of Promise's button runs
+    "Core Action: Affinity Reward - Nature +1", whose line is "{PlayerLeader.Name} gains +1 Nature Affinity.")"""
+    seen = set() if seen is None else seen
+    out = predictions(node)
+    for rid in dict.fromkeys(linked(node)):
+        if rid in seen or rid not in game.raw or game.cls(rid) != 'TTriggerMacroAction': continue
+        seen.add(rid)
+        out += macro_predictions(game, game.node(rid), seen)
+    return out
+
+
+def items(script_list):
+    """the actions of a TTriggerDataList"""
+    inner = fields(fields(script_list).get('Objects')).get('Objects')
+    return [n for n in (inner[1] if inner and inner[0] == 'l' else []) if n and n[0] == 'o']
+
+
+def units_of(game, node):
+    return [r for r in linked(node) if r in game.raw and game.cls(r) == 'TBaseUnitR']
+
+
+def event_unit(game, node):
+    """the unit a script puts in EventUnit, which "Core Action: Reward [EventUnit] of [EventRace]" gives: the smallest
+    action naming that variable and one unit"""
+    best = None
+    for action in of_class(node, 'TTriggerData'):
+        if not any(value(fields(v).get('Count')) == 'EventUnit' for v in of_class(action, 'TTriggerDataVariableNamePreset')): continue
+        units = set(units_of(game, action))
+        if len(units) == 1 and (best is None or size(action) < size(best[0])): best = (action, units.pop())
+    return best[1] if best else None
+
+
+def size(node):
+    out = [0]
+    walk(node, lambda n: out.__setitem__(0, out[0] + 1))
+    return out[0]
+
+
+def defenders(game, node):
+    """the armies a script spawns: each list of actions that spawn one unit each, in the script's order, as
+    [{"unit": resid, "count": n}] (Reclamation of Promise's ruins: one of three by a roll, RandomRuinSpawn 0 to 2)"""
+    out = []
+    lists = []
+    walk(node, lambda n: lists.append(n) if n and n[0] == 'o' and n[1] == 'TTriggerDataList' else None)
+    for script_list in lists:
+        actions = items(script_list)
+        per = [units_of(game, a) for a in actions]
+        if not actions or any(len(u) != 1 for u in per): continue
+        army = {}
+        for (u,) in per: army[u] = army.get(u, 0) + 1
+        out.append([{'unit': int(u, 16), 'count': n} for u, n in army.items()])
     return out
 
 
@@ -112,11 +198,35 @@ def build(game, texts):
     out, warn = {}, []
     filler = []
 
-    def html(mid, values):
-        """the text filled in with these values ({"{Percentage}": "50"}) and the rest as all.json has it"""
+    def html(mid, values, named=None):
+        """the text filled in with these values ({"{Percentage}": "50"}, and named: {"{EventUnit.Name}": link}) and the
+        rest as all.json has it"""
         if not filler: filler.append(Texts(game, texts))
-        s = filler[0].fill(texts[mid], {'{%s}' % k: str(v) for k, v in values.items()}, mid)
+        s = filler[0].fill(texts[mid], {**{'{%s}' % k: str(v) for k, v in values.items()}, **(named or {})}, mid)
         return site_markup(s).replace('\0', '<eventColor>{').replace('\1', '}</eventColor>')
+
+    def unit_link(rid):
+        """a link to the unit as the game's texts link units, by its DataStoreTag; the Glade Runner has none, and its
+        link none either, which the site takes by its words"""
+        f = fields(game.node(rid))
+        name = texts.get(msgid(f.get('Screen Name') or f.get('Name')) or '', '')
+        return '[hyperlink,GLOBAL.UNITS.%s]%s[/hyperlink]' % (value(f.get('DataStoreTag')) or '', name) if name else ''
+
+    def start_lines(scripts, unit):
+        """the lines a reading's button and its quest's intro event show, those of the macros they run too, but for
+        the Vision's own offer of the path and the quest's acceptance"""
+        out, seen = [], set()
+        for node in scripts:
+            for mid, values in macro_predictions(game, node):
+                if mid in seen or mid not in texts or '@INTRODUCTION@' in mid or mid in START_SKIP: continue
+                seen.add(mid)
+                entry = {'text': mid}
+                keys = [k for k in re.findall(r'\{(\w+)\}', texts[mid]) if k not in EVENT_KEYS]
+                named = {k: v for k, v in SCRIPT_NAMES.items() if k in texts[mid]}
+                if unit and '{EventUnit.Name}' in texts[mid]: named['{EventUnit.Name}'] = unit_link(unit)
+                if (keys and values) or named: entry['html'] = html(mid, dict(zip(keys, values)), named)
+                out.append(entry)
+        return out
 
     openings = sorted([r for r in game.of_class('TStoryEventResource') if OPENING.search(game.name(r))], key=game.name)
     for ev in openings:
@@ -124,6 +234,12 @@ def build(game, texts):
         quests = []
         for rid in linked(game.node(ev)):
             if rid in game.raw and game.cls(rid) == 'TQuestResource' and rid not in quests: quests.append(rid)
+        # the button that starts each quest: the reading's choice
+        buttons = {}
+        listed = fields(fields(game.node(ev)).get('Buttons')).get('List')
+        for b in (listed[1] if listed and listed[0] == 'l' else []):
+            script = fields(b).get('Script')
+            for rid in linked(script): buttons.setdefault(rid, script)
         for q in quests:
             f = fields(game.node(q))
             icon = ' '.join(n for n, _ in refs(f.get('Icon')))
@@ -131,6 +247,11 @@ def build(game, texts):
             if not affinity:
                 warn.append('%s: no affinity in its icon %r' % (game.name(q), icon))
                 continue
+            intro = [game.node(eid) for _, eid in refs(f.get('Intro event'))]
+            unit = next((u for u in (event_unit(game, n) for n in intro) if u), None)
+            start = start_lines(([buttons[q]] if q in buttons else []) + intro, unit)
+            if q not in buttons: warn.append('%s: no button of %s starts it' % (game.name(q), game.name(ev)))
+            armies = [a for n in intro for a in defenders(game, n)]
             objectives = []
             set_by_script = {}
             for _, eid in refs(f.get('Intro event')): set_by_script.update(script_texts(game.node(eid)))
@@ -169,9 +290,13 @@ def build(game, texts):
                     elif cls == 'TSideMilitaryAidBonusProperty':
                         name = msgid(fields(game.node(rid)).get('Name'))
                         if name: aid.append(name.rsplit('@', 1)[0])
-            out['vision_of_%s_%s' % (vision, affinity)] = {'quest': game.name(q), 'objectives': objectives,
-                                                           'rewards': rewards, 'granted': granted}
-            if aid: out['vision_of_%s_%s' % (vision, affinity)]['military_aid'] = aid
+            entry = {'quest': game.name(q)}
+            if start: entry['start'] = start
+            entry['objectives'] = objectives
+            if armies: entry['defenders'] = armies
+            entry.update(rewards=rewards, granted=granted)
+            if aid: entry['military_aid'] = aid
+            out['vision_of_%s_%s' % (vision, affinity)] = entry
     return out, warn
 
 
