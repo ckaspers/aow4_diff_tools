@@ -153,23 +153,29 @@ def display_order(game, rid):
     except ValueError: return 0
 
 
-def cultures(game, texts):
-    """each culture's sub-cultures, those its Unlock Settings list, highest Display Order first as the faction
-    creation shows them: {culture: [(name, icon link, the name's msgid)]}, by Screen Names"""
+def subculture_givers(game):
+    """[(a culture's TFactionPropertyGiver, its sub-cultures' givers)], those the culture's Unlock Settings list (Sub
+    Cultures), highest Display Order first as the faction creation shows them"""
     culture_of = {}
     for r in game.of_class('TFactionPropertyGiver'):
         f = fields(game.node(r))
         if value(f.get('Type')) == 'Culture':
             for n, p in refs(f.get('Unlock Property')): culture_of[p] = r
-    out = {}
+    out = []
     for r in game.of_class('TPropertyUnlockSettings'):
         f = fields(game.node(r))
         culture = [culture_of[i] for n, i in refs(f.get('Property')) if i in culture_of]
         subs = sorted([i for n, i in refs(f.get('Sub Cultures')) if i in game.raw], key=lambda i: -display_order(game, i))
-        if culture and subs:
-            out[screen_text(game, texts, culture[0])] = [(screen_text(game, texts, s), refs(fields(game.node(s)).get('Icon')),
-                                                          msgid(fields(game.node(s)).get('Screen Name'))) for s in subs]
+        if culture and subs: out.append((culture[0], subs))
     return out
+
+
+def cultures(game, texts):
+    """each culture's sub-cultures, those its Unlock Settings list, highest Display Order first as the faction
+    creation shows them: {culture: [(name, icon link, the name's msgid)]}, by Screen Names"""
+    return {screen_text(game, texts, culture): [(screen_text(game, texts, s), refs(fields(game.node(s)).get('Icon')),
+                                                 msgid(fields(game.node(s)).get('Screen Name'))) for s in subs]
+            for culture, subs in subculture_givers(game)}
 
 
 def plugin_icons(game, texts):
