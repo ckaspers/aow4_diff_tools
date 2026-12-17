@@ -5,7 +5,7 @@ what it can gain.
     python freecities.py [--site PATH] [--acp MOD.acp | --no-mod]
 
 Writes Data/GEN/FreeCities.json: [{"id": "followers_of_alchemy", "kind": "thematic", "DLC": "EMPIRESANDASHES",
-"name": msgid, "description": msgid, "tier": "Follower", "rally": 3, "affinity": "Materium",
+"name": msgid, "description": msgid, "tier": "Follower", "city_tiers": [2, 3], "rally": 3, "affinity": "Materium",
 "mandatory": [{"units": "afflictor"}, {"transformations": "steel_skin, goldtouched"}],
 "upgrades": [{"units": "afflictor, transmuter"}, {"spells": ...}, {"enchantments": ...}, {"transformations": ...},
 {"buildings": ...}, {"heroes": msgid}]}], ids the site's (Units.json, Spells.json, StructureUpgrades.json) joined by
@@ -17,9 +17,10 @@ city of that culture's (its Required faction property: a culture, a sub-culture,
 thematic, a set of Type Thematic with a HouseUpgradeSet tag (AfffinityHouses, InhabitantHouses, ThematicHouses: the
 Initiates, Followers and Masters); dwelling, the others (the Crystal, Umbral and Pirate Dwellings, which the game calls a
 type of free city). Tier: the set's Tier (House Upgrade Set Tier - Initiate, Follower, Master, Follower or Master), none
-for ALL. Rally: its Recruitment Points, none where it has none. Affinity: the affinity a Pirate Dwelling's set gives
-(its Affinity Side Property, the affinity's name less " Affinity"), as each personality has two sets of the same
-name; their ids end with it.
+for ALL. City tiers: the tiers of free city that can be given a set of that tier (`city_tiers`): those whose House
+Tier Setting lists it in its Upgrade Tiers (Tier I: Initiate, Initiate or Follower...). Rally: its Recruitment Points,
+none where it has none. Affinity: the affinity a Pirate Dwelling's set gives (its Affinity Side Property, the
+affinity's name less " Affinity"), as each personality has two sets of the same name; their ids end with it.
 
 Mandatory: each of the set's Mandatory entries, the upgrades of its Pick One by their kind (the game picks one). Its
 affinity points, a Pirate Dwelling's captain, relations, trade options, unit pool and alignment are left out.
@@ -136,8 +137,25 @@ def affinity_of(game, upgrade, texts):
     return None
 
 
+def city_tiers(game):
+    """a set tier's name -> the tiers of free city whose House Tier Setting lists it in its Upgrade Tiers. A dwelling's
+    setting is Tier -1 and takes ALL; Random lists none. Tier I's has no Tier, its default: its Screen Name says it
+    (TIERS_UNITPROPERTIES@TIER_NAMES@TIER_1)"""
+    out = {}
+    for rid in game.of_class('THouseTierSetting'):
+        f = fields(game.node(rid))
+        tier = value(f.get('Tier'))
+        if tier is None:
+            m = re.search(r'@TIER_(\d+)$', msgid(f.get('Screen Name')) or '')
+            tier = m and m.group(1)
+        if not tier or int(tier) < 1: continue
+        for n, i in refs(f.get('Upgrade Tiers')): out.setdefault(n, set()).add(int(tier))
+    return {n: sorted(t) for n, t in out.items()}
+
+
 def build(game, site, texts):
     resolve = Resolver(game, site)
+    tiers = city_tiers(game)
     out = []
     for rid in game.of_class('THouseUpgradeSetSettings'):
         f = fields(game.node(rid))
@@ -151,7 +169,10 @@ def build(game, site, texts):
         if dlc_of(game, rid): e['DLC'] = dlc_of(game, rid)
         e['name'], e['description'] = name, desc
         tier = [n for n, i in refs(f.get('Tier'))]
-        if tier and not tier[0].endswith(' - ALL'): e['tier'] = tier[0].rsplit(' - ', 1)[-1]
+        if tier and not tier[0].endswith(' - ALL'):
+            e['tier'] = tier[0].rsplit(' - ', 1)[-1]
+            e['city_tiers'] = tiers.get(tier[0], [])
+            if not e['city_tiers']: resolve.warn.append('no free city takes %s\'s tier' % game.name(rid))
         points = value(f.get('Recruitment Points'))
         if points and points != '0': e['rally'] = int(points)
         mandatory = []
