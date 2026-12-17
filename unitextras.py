@@ -1,18 +1,19 @@
 """What the dump leaves out of each unit, for an aow4db-style website, from the live game with the mod: how many
 figures (models) it has, its link tag, its upkeep (its own and when summoned), the experience of its medals, what it
 evolves into, its unit groups, whether it takes the faction's form, whether it is a tome unit, whether an exotic mount
-mounts it, whether its sub-cultures are no more than a starting affinity, which Military Aid gives it, and whether no
-player meets it.
+mounts it, whether its sub-cultures are no more than a starting affinity, which Military Aid gives it, whether no
+player meets it, and the icons of its abilities the dump has none for. Also each culture's sub-cultures.
 
     python unitextras.py [--site PATH] [--acp MOD.acp | --no-mod]
 
 Writes Data/GEN/UnitExtras.json: {resid: {"figures": n, "tag": "ARCHON_ASTRA", "upkeep": "6<gold></gold> ",
 "summoned_upkeep": "30<mana></mana> 5<influence></influence> ", "medal_xp": [40, 120, 240, 400, 800],
 "evolves_into": [unit ids], "groups": ["RacialUnit", "DemiGiant", ...], "player_race": true, "tome_unit": true,
-"exotic_mount": true, "no_subculture": true, "military_aid": [name ids], "unused": true}}
-for every unit of the site's Data/EN/Units.json (resid in decimal, as the dump writes it; an upkeep in the dump's way
-of writing its "upkeep"; "upkeep" only where it is not the dump's, the last seven only where there are any, or true). The site folder is --site, else
-config.json's "site"; the mod is --acp, else the first .acp in the Mods folder.
+"exotic_mount": true, "no_subculture": true, "military_aid": [name ids], "unused": true, "ability_icons": {slug: icon
+id}}} for every unit of the site's Data/EN/Units.json (resid in decimal, as the dump writes it; an upkeep in the dump's
+way of writing its "upkeep"; "upkeep" only where it is not the dump's, the last eight only where there are any, or
+true), and Data/GEN/Cultures.json (see Cultures). The site folder is --site, else config.json's "site"; the mod is
+--acp, else the first .acp in the Mods folder.
 
 Figures: the positions of the formation the unit's Figure Settings name (Formation Link, a TFormationResource's
 Positions); a unit without one is a single figure. In play a faction mount's figure override (cavalry, and with an
@@ -81,6 +82,24 @@ Ballista Warship, which the Shipyard and the Grand Wharf would unlock). Nothing 
 is the Ballista; the Onager, Siege Catapult, has the Trebuchet's and is what Construct Onagers fields) or the Siege
 Vehicle Ballista, nor the class base units, the old Naga units and the formation tests, which the site's own lists
 hide too (the "DEPRECATED UNIT!" passive).
+
+Ability icons: an ability of the unit (of any of its dump entries, one per sub-culture) that the dump gives no icon has
+the IconOverrideLink of the ability plugin (TAbilityPluginProperty) whose ScreenNameOverride is the ability's name,
+where one icon goes by that name: the Sealbearer's seal, which its sub-culture's plugin makes a Transference, Resonance
+or Fire Seal (the dump's magic_seal_ability_<unit>_<sub-culture>, one per sub-culture). The City Barge's Moving City
+and Palisade Walls have none in the game either. An icon is written to the site's Icons/UnitIcons/<id>.png, where the
+dump's are, if it isn't there.
+
+Cultures: Data/GEN/Cultures.json, {culture: [{"name": "Monarchy", "icon": "0000048D000011E3", "msgid":
+"CULTURE_FEUDAL@SUBCULTURE@MONARCHY@NAME"}, ...]}, each culture's
+sub-cultures (TFactionPropertyGiver, Type SubCulture), those the culture's Unlock Settings list (TPropertyUnlockSettings,
+Sub Cultures), highest Display Order first, as the game's faction creation shows them (the maintainer's screenshots,
+2026-12-17: Cult of Tyranny before Cult of Death, Righteousness before Harmony, Scavengers, Cartel, Mire Crocodile
+first; the list's own order differs for Dark, Oathsworn, Nomad and Mercantile), by their Screen Names, which are the
+dump's culture_name and sub_culture_name; their icons (Icon) written as the abilities' are; msgid is the Screen Name's,
+by which the site finds the Faction Creator's entry (FactionCreation.json's extraLookup, without @NAME). A culture with
+no sub-cultures (High, Barbarian, Industrious) is left out. The site's culture pages have a tab for each, and the Faction
+Creator and the Faction Traits page's culture cards take their names and order.
 """
 import argparse, json, os, re, sys
 
@@ -111,6 +130,11 @@ def mount_filters(game):
     return out
 
 
+def screen_text(game, texts, rid, field='Screen Name'):
+    """the resource's text of that field, without a grammar form's ^ marks"""
+    return re.sub(r'\^\w*', '', texts.get(msgid(fields(game.node(rid)).get(field)) or '') or '').strip()
+
+
 def affinity_subcultures(game, texts):
     """a sub-culture's Screen Name -> whether it gives units nothing (no Unit Requisites): the Architect's starting
     affinities"""
@@ -118,8 +142,44 @@ def affinity_subcultures(game, texts):
     for r in game.of_class('TFactionPropertyGiver'):
         f = fields(game.node(r))
         if value(f.get('Type')) != 'SubCulture': continue
-        name = re.sub(r'\^\w*', '', texts.get(msgid(f.get('Screen Name')) or '') or '').strip()
+        name = screen_text(game, texts, r)
         if name: out[name] = not refs(f.get('Unit Requisites'))
+    return out
+
+
+def display_order(game, rid):
+    f = fields(game.node(rid))
+    try: return int(value(f.get('Display Order')) or 0)
+    except ValueError: return 0
+
+
+def cultures(game, texts):
+    """each culture's sub-cultures, those its Unlock Settings list, highest Display Order first as the faction
+    creation shows them: {culture: [(name, icon link, the name's msgid)]}, by Screen Names"""
+    culture_of = {}
+    for r in game.of_class('TFactionPropertyGiver'):
+        f = fields(game.node(r))
+        if value(f.get('Type')) == 'Culture':
+            for n, p in refs(f.get('Unlock Property')): culture_of[p] = r
+    out = {}
+    for r in game.of_class('TPropertyUnlockSettings'):
+        f = fields(game.node(r))
+        culture = [culture_of[i] for n, i in refs(f.get('Property')) if i in culture_of]
+        subs = sorted([i for n, i in refs(f.get('Sub Cultures')) if i in game.raw], key=lambda i: -display_order(game, i))
+        if culture and subs:
+            out[screen_text(game, texts, culture[0])] = [(screen_text(game, texts, s), refs(fields(game.node(s)).get('Icon')),
+                                                          msgid(fields(game.node(s)).get('Screen Name'))) for s in subs]
+    return out
+
+
+def plugin_icons(game, texts):
+    """an ability's name -> {icon id: link} of the ability plugins that make an ability it (TAbilityPluginProperty:
+    ScreenNameOverride, IconOverrideLink)"""
+    out = {}
+    for r in game.of_class('TAbilityPluginProperty'):
+        icon = refs(fields(game.node(r)).get('IconOverrideLink'))
+        name = screen_text(game, texts, r, 'ScreenNameOverride')
+        if name and icon: out.setdefault(name, {})[icon[0][1]] = icon
     return out
 
 
@@ -235,14 +295,20 @@ def evolve_properties(game, rid):
     return out
 
 
-def build(game, site, texts):
+def build(game, site, texts, write_icon=lambda link: link[0][1]):
+    """UnitExtras.json's entries and the warnings; write_icon(link) puts an icon on the site, its id, None if it can't"""
     units = json.load(open(os.path.join(site, 'Data', 'EN', 'Units.json'), encoding='utf-8-sig'))
+    abilities = {a['slug']: a for a in json.load(open(os.path.join(site, 'Data', 'EN', 'Abilities.json'), encoding='utf-8-sig'))}
+    by_plugin = plugin_icons(game, texts)
     out, warn = {}, []
     mounts = mount_filters(game)
     bare = affinity_subcultures(game, texts)
     subs = {}   # resid -> the dump's sub-cultures of it
+    slugs = {}  # resid -> the abilities of its dump entries (one per sub-culture: the Sealbearer's seals differ)
     for u in units:
         if 'sub_culture_name' in u: subs.setdefault(str(u['resid']), set()).add(u['sub_culture_name'])
+        for k in ('abilities', 'primary_passives', 'secondary_passives'):
+            for p in u.get(k) or []: slugs.setdefault(str(u['resid']), {})[p['slug']] = None
     for s in sorted({s for v in subs.values() for s in v} - set(bare)): warn.append('sub-culture not in the game: %s' % s)
     # a category's units: those of its sets (a TUnitSet by SetName, or a unit by its DataStoreTag), spawnsets.category_sets
     set_units = {}
@@ -307,6 +373,15 @@ def build(game, site, texts):
         if resid in subs and all(bare.get(s) for s in subs[resid]): e['no_subculture'] = True
         if rid in lone or u['id'] in UNUSED_UNITS: e['unused'] = True
         if rid in aid: e['military_aid'] = sorted(set(aid[rid]))
+        icons = {}
+        for slug in slugs.get(resid, {}):
+            a = abilities.get(slug)
+            if not a or a.get('icon'): continue
+            found = by_plugin.get(a['name'], {})
+            icon = write_icon(next(iter(found.values()))) if len(found) == 1 else None
+            if icon: icons[slug] = icon
+            else: warn.append('no icon for %s\'s %s (%d plugins of its name)' % (u['name'] or u['id'], a['name'], len(found)))
+        if icons: e['ability_icons'] = icons
         out[resid] = e
     return out, warn
 
@@ -321,10 +396,33 @@ def main():
     site = args.site or cfg.get('site')
     if not site: sys.exit('which website? pass --site or set "site" in config.json')
     acp = None if args.no_mod else args.acp or (aow4diff.mod_acps(cfg) or [None])[0]
-    out, warn = build(Game(cfg, acp), site, tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else ''))
+    game, texts = Game(cfg, acp), tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
+    game.cfg = cfg
+    from ancientwonders import GameIcons
+    images, folder = GameIcons(game), os.path.join(site, 'Icons', 'UnitIcons')
+    def write_icon(link):
+        return link[0][1] if link and images.write(link, folder, link[0][1]) else None
+    out, warn = build(game, site, texts, write_icon)
     path = os.path.join(site, 'Data', 'GEN', 'UnitExtras.json')
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(out, f, indent=1)
+        f.write('\n')
+    subs = {}
+    for culture, entries in sorted(cultures(game, texts).items()):
+        subs[culture] = []
+        for name, link, text in entries:
+            icon = write_icon(link)
+            if not icon: warn.append('no icon for the sub-culture %s (%s)' % (name, culture))
+            subs[culture].append({'name': name, **({'icon': icon} if icon else {}), 'msgid': text})
+    dumped = {}
+    for u in json.load(open(os.path.join(site, 'Data', 'EN', 'Units.json'), encoding='utf-8-sig')):
+        if u.get('sub_culture_name'): dumped.setdefault(u.get('culture_name'), set()).add(u['sub_culture_name'])
+    for culture, names in sorted(dumped.items()):
+        for name in sorted(names - {e['name'] for e in subs.get(culture, [])}):
+            warn.append('the dump\'s sub-culture %s of %s is no sub-culture of the game\'s' % (name, culture))
+    cpath = os.path.join(site, 'Data', 'GEN', 'Cultures.json')
+    with open(cpath, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(subs, f, indent=1, ensure_ascii=False)
         f.write('\n')
     figs, ups = {}, {}
     for e in out.values():
@@ -362,6 +460,10 @@ def main():
         if 'tag' in e and not e.get('unused'): by_tag.setdefault(e['tag'], set()).add(id_of[r])
     shared = {t: sorted(v) for t, v in by_tag.items() if len(v) > 1}
     if shared: print('  a tag several units share:', shared)
+    print('  ability icons: %s' % (', '.join('%s (%d)' % (id_of[r], len(e['ability_icons'])) for r, e in out.items()
+                                             if 'ability_icons' in e) or '-'))
+    print('  %d cultures with sub-cultures -> %s: %s' % (len(subs), cpath, '; '.join(
+        '%s: %s' % (c, ', '.join(e['name'] for e in v)) for c, v in subs.items())))
     for w in warn: print('  ', w)
 
 

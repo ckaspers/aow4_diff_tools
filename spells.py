@@ -10,7 +10,9 @@ game fills in its own values there, where alltexts.Texts can only give the lowes
 dump leaves out, or a value it lost ("a -hex radius"), is filled here.
 
     spells   key, id, name, variant (of spells sharing an id, what tells them apart), page, tabs, type, tactical, cost and
-             upkeep [[amount, icon]], op (casting points), description, requisites, units, spawns (of a spell that summons
+             upkeep [[amount, icon]] (its Cost Data Link's), unit_upkeep [[amount, icon]] (a unit enchantment's, added to
+             the upkeep of each unit it is on: the Upkeep Link of the unit upgrades it gives, TUnitUpgradeUpkeep; its own
+             upkeep is none), op (casting points), description, requisites, units, spawns (of a spell that summons
              a unit at random, the unit categories it draws from: spawn_categories), offers (of those a recruit draws
              from: {category: {options, weights}}), sources, tier, affinities, dlc, icon
     siege    key, id, name, tab, cost, damage, description, sources, tier, affinities, dlc, icon
@@ -29,6 +31,7 @@ import aow4diff, alltexts, stale, tooltips
 from ancientwonders import GameIcons, text_of
 from spawnsets import category_sets
 from citytree import Game, fields, refs, names, tags, value, msgid, hexid, units_needing, units_of
+from enchantments import unit_upgrades
 from worldmap import dlc_of, key_of
 
 SPELL_CLASSES = ('TCombatSpecialOperationR', 'TSustainedSpecialOperationR', 'TInstantSpecialOperationR',
@@ -343,6 +346,15 @@ def build(game, T, site, icons, warn):
         c = fields(game.node(link[0][1])) if link and link[0][1] in game.raw else {}
         return resources(c.get('Cost')), resources(c.get('Upkeep')), int(float(value(c.get('Operation Point Cost')) or 0))
 
+    def unit_upkeep(rid, name):
+        """a unit enchantment's upkeep for each unit it is on, that of the unit upgrades it gives"""
+        if value(fields(game.node(rid)).get('Is Unit Enchantment')) != 'true': return []
+        found = {tuple(resources(fields(game.node(i)).get('Upkeep'))) for u in unit_upgrades(game, rid)
+                 for n, i in refs(fields(game.node(u)).get('Upkeep Link')) if i in game.raw}
+        if len(found) > 1: warn.append('%s: its unit upgrades differ in upkeep, %s; the first is written' % (name, sorted(found)))
+        if not found: warn.append('%s: a unit enchantment with no upkeep' % name)
+        return list(sorted(found)[0]) if found else []
+
     def siege_cost(rid):
         return resources(fields(game.node(rid)).get('Cost')), [], 0
 
@@ -414,7 +426,7 @@ def build(game, T, site, icons, warn):
         if not icon: warn.append('%s: no icon' % name)
         made.append({'key': s['id'] if s else key_of(name), 'id': s['id'] if s else key_of(name), 'name': name, 'variant': None, 'page': page, 'tabs': tabs,
                      'type': kind_html, 'tactical': game.cls(rid) == 'TCombatSpecialOperationR', 'cost': worded(cost, name), 'op': op,
-                     'upkeep': worded(upkeep, name), 'description': description,
+                     'upkeep': worded(upkeep, name), 'unit_upkeep': worded(unit_upkeep(rid, name), name), 'description': description,
                      'requisites': [e['requisite'] for e in (s or {}).get('enchantment_requisites', [])],
                      'units': [u['slug'] for u in (s or {}).get('summoned_units', [])], 'spawns': spawns, 'offers': offers,
                      'sources': came, 'tier': tier_of(came),

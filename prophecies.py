@@ -3,7 +3,8 @@ gives as it begins, asks and gives on completion, from the live game with the mo
 
     python prophecies.py [--site PATH] [--acp MOD.acp | --no-mod]
 
-Writes Data/GEN/Prophecies.json: {"vision_of_destiny_nature": {"quest": "Prophecy Trait Quest - Destiny of Nature: Quest",
+Writes Data/GEN/Prophecies.json: {"vision_of_destiny_nature": {"name": "DLC@ARCHONPROPHECY@STORY_EVENT@...@TITLE",
+"quest": "Prophecy Trait Quest - Destiny of Nature: Quest",
 "start": [{"text": msgid, "html": "<eventColor>{PlayerLeader}</eventColor> gains +2 ..."}],
 "objectives": [{"text": msgid, "count": 500}, {"text": "QUESTOBJECTIVES@TEXT@INCREASE_EMPIRE_ATTRIBUTE_VALUE",
 "html": "Increase Nature Affinity", "count": 8}], "defenders": [[{"unit": resid, "count": 3}]] (Reclamation of Promise
@@ -17,7 +18,11 @@ others are all.json's, by their msgid. The site folder is --site, else config.js
 the first .acp in the Mods folder.
 
 A reading is a quest one of the Visions' opening events starts (Prophecy Trait Event - Visions of Destiny #01 -
-Opening, of Promise, of Ruin; a button per affinity), its affinity the quest's icon's.
+Opening, of Promise, of Ruin; a button per affinity), its affinity the quest's icon's. Its name ("name") is the title of
+the quest's Intro event, the only name the game gives it (the quest's own Name is empty, its buttons say "Follow the
+golden branch towards the chanting."): Destiny of Nature, Desolations of Magic, Promise of Paradise (Order), Paradise,
+Lost (Nature), Foundations of Paradise (Materium). The site gives the readings of upstream's FactionCreation.json these
+names; upstream's own ("Visions of Destiny : Nature Affinity: Cultivators") are in no game text.
 
 Start ("start", before "objectives"): the lines the reading's button and its quest's Intro event show, and those of the
 macros they run (TTriggerMacroAction, as "Core Action: Affinity Reward - Nature +1"), what the reading gives as it
@@ -194,6 +199,12 @@ def screen_texts(game, rid):
     return {'name': name, 'description': description} if name and description else None
 
 
+def title_of(game, rid):
+    """an event's title, the msgid of its Text [Title]"""
+    title = fields(game.node(rid)).get('Text [Title]')
+    return msgid(fields(title).get('DEFAULT')) if title else None
+
+
 def build(game, texts):
     out, warn = {}, []
     filler = []
@@ -290,7 +301,9 @@ def build(game, texts):
                     elif cls == 'TSideMilitaryAidBonusProperty':
                         name = msgid(fields(game.node(rid)).get('Name'))
                         if name: aid.append(name.rsplit('@', 1)[0])
-            entry = {'quest': game.name(q)}
+            entry = {'name': next((title_of(game, eid) for _, eid in refs(f.get('Intro event')) if title_of(game, eid)), None),
+                     'quest': game.name(q)}
+            if not entry['name'] or entry['name'] not in texts: warn.append('%s: no title on its intro event' % game.name(q))
             if start: entry['start'] = start
             entry['objectives'] = objectives
             if armies: entry['defenders'] = armies

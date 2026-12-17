@@ -81,6 +81,23 @@ def refs_in(node, out):
         for n in node[1]: refs_in(n, out)
 
 
+def unit_upgrades(game, spell):
+    """the TUnitUpgrades a spell gives, through its targeters, their effects and side properties"""
+    out, seen, todo = [], set(), [spell]
+    while todo:
+        r = todo.pop()
+        if r in seen or r not in game.raw: continue
+        seen.add(r)
+        c = game.cls(r)
+        if c == 'TUnitUpgrade':
+            out.append(r); continue
+        if r != spell and not re.search(r'Targeter|Effect|SideUnitUpgrade', c): continue
+        nxt = []
+        refs_in(game.node(r), nxt)
+        todo.extend(nxt)
+    return sorted(out)
+
+
 def blank(node):
     """a link, list, filter or tag filter with nothing in it"""
     if not node: return True
@@ -160,20 +177,7 @@ class Enchantments:
 
     # ---- an enchantment ----
     def upgrades(self, spell):
-        """the TUnitUpgrades a spell gives, through its targeters, their effects and side properties"""
-        out, seen, todo = [], set(), [spell]
-        while todo:
-            r = todo.pop()
-            if r in seen or r not in self.g.raw: continue
-            seen.add(r)
-            c = self.g.cls(r)
-            if c == 'TUnitUpgrade':
-                out.append(r); continue
-            if r != spell and not re.search(r'Targeter|Effect|SideUnitUpgrade', c): continue
-            nxt = []
-            refs_in(self.g.node(r), nxt)
-            todo.extend(nxt)
-        return sorted(out)
+        return unit_upgrades(self.g, spell)
 
     def closure(self, rid):
         """an upgrade's properties, through groups (not those that apply only sometimes)"""
