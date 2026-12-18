@@ -90,8 +90,10 @@ or Fire Seal (the dump's magic_seal_ability_<unit>_<sub-culture>, one per sub-cu
 and Palisade Walls have none in the game either. An icon is written to the site's Icons/UnitIcons/<id>.png, where the
 dump's are, if it isn't there.
 
-Cultures: Data/GEN/Cultures.json, {culture: [{"name": "Monarchy", "icon": "0000048D000011E3", "msgid":
-"CULTURE_FEUDAL@SUBCULTURE@MONARCHY@NAME"}, ...]}, each culture's
+Cultures: Data/GEN/Cultures.json, {culture: {"heading": "Authority", "subcultures": [{"name": "Monarchy", "icon":
+"0000048D000011E3", "msgid": "CULTURE_FEUDAL@SUBCULTURE@MONARCHY@NAME"}, ...]}}: the heading is the culture's word for its
+sub-cultures, its SubCulture Name (School, Oath, Leading Cult, Starting Affinity, Primal Animal), over the faction
+creation's list of them and on the Faction Traits page's culture card; and each culture's
 sub-cultures (TFactionPropertyGiver, Type SubCulture), those the culture's Unlock Settings list (TPropertyUnlockSettings,
 Sub Cultures), highest Display Order first, as the game's faction creation shows them (the maintainer's screenshots,
 2026-12-17: Cult of Tyranny before Cult of Death, Righteousness before Harmony, Scavengers, Cartel, Mire Crocodile
@@ -171,10 +173,12 @@ def subculture_givers(game):
 
 
 def cultures(game, texts):
-    """each culture's sub-cultures, those its Unlock Settings list, highest Display Order first as the faction
-    creation shows them: {culture: [(name, icon link, the name's msgid)]}, by Screen Names"""
-    return {screen_text(game, texts, culture): [(screen_text(game, texts, s), refs(fields(game.node(s)).get('Icon')),
-                                                 msgid(fields(game.node(s)).get('Screen Name'))) for s in subs]
+    """each culture's word for its sub-cultures (SubCulture Name) and its sub-cultures, those its Unlock Settings list,
+    highest Display Order first as the faction creation shows them: {culture: (heading, [(name, icon link, the name's
+    msgid)])}, by Screen Names"""
+    return {screen_text(game, texts, culture): (screen_text(game, texts, culture, 'SubCulture Name'),
+                                                [(screen_text(game, texts, s), refs(fields(game.node(s)).get('Icon')),
+                                                  msgid(fields(game.node(s)).get('Screen Name'))) for s in subs])
             for culture, subs in subculture_givers(game)}
 
 
@@ -413,13 +417,15 @@ def main():
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(out, f, indent=1)
         f.write('\n')
-    subs = {}
-    for culture, entries in sorted(cultures(game, texts).items()):
+    subs, written = {}, {}
+    for culture, (heading, entries) in sorted(cultures(game, texts).items()):
+        if not heading: warn.append('no word for the sub-cultures of %s (SubCulture Name)' % culture)
         subs[culture] = []
         for name, link, text in entries:
             icon = write_icon(link)
             if not icon: warn.append('no icon for the sub-culture %s (%s)' % (name, culture))
             subs[culture].append({'name': name, **({'icon': icon} if icon else {}), 'msgid': text})
+        written[culture] = {**({'heading': heading} if heading else {}), 'subcultures': subs[culture]}
     dumped = {}
     for u in json.load(open(os.path.join(site, 'Data', 'EN', 'Units.json'), encoding='utf-8-sig')):
         if u.get('sub_culture_name'): dumped.setdefault(u.get('culture_name'), set()).add(u['sub_culture_name'])
@@ -428,7 +434,7 @@ def main():
             warn.append('the dump\'s sub-culture %s of %s is no sub-culture of the game\'s' % (name, culture))
     cpath = os.path.join(site, 'Data', 'GEN', 'Cultures.json')
     with open(cpath, 'w', encoding='utf-8', newline='\n') as f:
-        json.dump(subs, f, indent=1, ensure_ascii=False)
+        json.dump(written, f, indent=1, ensure_ascii=False)
         f.write('\n')
     figs, ups = {}, {}
     for e in out.values():
