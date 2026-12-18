@@ -12,6 +12,8 @@ Writes Data/GEN/HeroSkillSources.json:
     texts     {skill resid: text}: a signature skill's own text where the dump gives it none (signature_texts)
     unlocked_by  {skill resid: [{text} or {skill}]}: what a hero needs before the game offers a signature skill
               (unlock_requirements)
+    ambition_rewards  {reward name: text}: an ambition's reward trait whose text is the game's general "Unit has:",
+              which the dump gives alone, with what the trait gives listed under it (ambition_rewards)
 
 The dump's skills (Data/EN/HeroSkills.json) are in a class's or ruler's skill tree (a THeroSkillTreeR holds them), signature
 skills (offered by the hero's property), affinity skills (offered by the empire's affinity: nothing holds their id), or
@@ -195,6 +197,30 @@ def unlock_requirements(game, T, site):
     return out
 
 
+def ambition_rewards(game, T, site):
+    """{name: text} of the ambitions' reward traits (THeroTraitProperty) whose text is the game's general "Unit has:"
+    (HERO_TRAIT@COMBAT_GENERAL@DESCRIPTION), which the dump gives alone: the text with a bullet for each of the trait's
+    Unit Properties, linked by its DataStoreTag as the game's texts link it (Demolitionist: Summon Devastator Sphere;
+    Intimidating: Intimidating Aura, Vicious Killer). By name, as the dump's ambitions (Data/EN/Destinies.json) name their
+    rewards; only theirs, as the site shows no other hero trait"""
+    names = {r['name'] for a in json.load(open(os.path.join(site, 'Data', 'EN', 'Destinies.json'), encoding='utf-8-sig'))
+             for g in a['ambitions'] for r in g['reward_properties']}
+    out = {}
+    for rid in game.of_class('THeroTraitProperty'):
+        f = fields(game.node(rid))
+        if msgid(f.get('Screen Description')) != 'HERO_TRAIT@COMBAT_GENERAL@DESCRIPTION': continue
+        name = plain(text_of(T, rid, 'Screen Name'))
+        if name not in names: continue
+        links = []
+        for n, p in refs(f.get('Unit Properties')):
+            tag = value(fields(game.node(p)).get('DataStoreTag')) if p in game.raw else None
+            if tag: links.append(T.grouped('PROPERTIES', tag, 'Hyperlink'))
+            else: print('  ambition reward %s: a property with no tag to link (%s)' % (name, n))
+        if links:
+            out[name] = text_of(T, rid, 'Screen Description') + '<bulletlist>' + ''.join('<bullet>%s</bullet>' % l for l in links) + '</bulletlist>'
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--site', help='the website\'s folder (default: "site" in config.json)')
@@ -211,15 +237,16 @@ def main():
     sources, left_out = build(game, T, site)
     own_texts = signature_texts(game, T, site)
     unlocked_by = unlock_requirements(game, T, site)
+    rewards = ambition_rewards(game, T, site)
     out = os.path.join(site, 'Data', 'GEN', 'HeroSkillSources.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
                    'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'skills': sources, 'left_out': left_out,
-                   'texts': own_texts, 'unlocked_by': unlocked_by},
+                   'texts': own_texts, 'unlocked_by': unlocked_by, 'ambition_rewards': rewards},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
     print('%d skills outside the trees given by something, %d left out, %d signature skills\' own texts, %d with an unlock'
-          ' requirement -> %s' % (len(sources), len(left_out), len(own_texts), len(unlocked_by), out))
+          ' requirement, %d ambition rewards\' texts -> %s' % (len(sources), len(left_out), len(own_texts), len(unlocked_by), len(rewards), out))
 
 
 if __name__ == '__main__':
