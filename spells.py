@@ -14,7 +14,10 @@ dump leaves out, or a value it lost ("a -hex radius"), is filled here.
              the upkeep of each unit it is on: the Upkeep Link of the unit upgrades it gives, TUnitUpgradeUpkeep; its own
              upkeep is none), op (casting points), description, requisites, units, spawns (of a spell that summons
              a unit at random, the unit categories it draws from: spawn_categories), offers (of those a recruit draws
-             from: {category: {options, weights}}), sources, tier, affinities, dlc, icon
+             from: {category: {options, weights}}), sources, tier, affinities, dlc, icon (the dump's, or the game's for
+             what it leaves out, in Icons/SpellIcons; a hand capture in Icons/SummonIcons/<id>.png of the unit the game
+             draws in its place when the spell has none, or summons one unit and its icon isn't art made for it:
+             draws_unit, art_for; a warning names one without its capture)
     siege    key, id, name, tab, cost, damage, description, sources, tier, affinities, dlc, icon
     sources  kind (Tome, Magic Victory, Hero Skill, Artifact, Secret Spell, Ancient Wonder, Landmark, Cosmic Happening, City Structure,
              Culture, Trait, Ruler), name, and of a tome its id, tier, icon, affinities
@@ -57,6 +60,25 @@ LOST_VALUE = re.compile(r'(?<![\d%])-hex\b')
 
 
 def plain(s): return re.sub(r'<[^>]+>', '', s or '').strip()
+
+
+def draws_unit(f, units):
+    """whether the game draws the unit a spell summons in place of its icon, in its tome and spell book: a summon spell
+    with one unit (the maintainer, 2026-12-19, in game: Summon Zealot, Balor, Banshee and Lesser Tide Spirit show their
+    unit; Summon Flame Incarnate and Summon Sprite, a choice of two, their icons). The site has the unit as the game draws
+    it, from its model (no game file holds that picture), only by hand, in Icons/SummonIcons"""
+    return len(units) == 1 and any('Unit Summon' in n for n in names(f.get('ScreenTypeLink')))
+
+
+def name_words(s): return re.sub(r'^(summon|conjure|call)', '', re.sub(r'[^a-z]', '', s.lower()))
+
+
+def art_for(image, name):
+    """whether an icon's image is art made for the spell of that name, its art named for it: Summon Lesser Tide Spirit's
+    TomeIcon_StrategicSpell_SummonLesserTideSpirit, which the site shows though the game draws the unit (the maintainer
+    prefers the art); not Summon Balor's TomeIcon_StrategicSpell_SummonIrregulars, Summon Banshee's ..._RaiseZombie, nor
+    Summon Zealot's Pantheon_BerserkersGreataxe, no spell's art, which the game leaves in icons it draws the unit over"""
+    return bool(image and re.match(r'(TomeIcon|SpellIcon)_', image)) and name_words(image.split('_')[-1]) == name_words(name)
 
 
 def dump_text(s):
@@ -383,9 +405,10 @@ def build(game, T, site, icons, warn):
             for n in names(fields(game.node(rid)).get('ScreenTypeLink')): kind_of_screen.setdefault(n, s['spellType'])
 
     made, left_out = [], []
-    spell_dir = os.path.join(site, 'Icons', 'SpellIcons')
+    spell_dir, capture_dir = os.path.join(site, 'Icons', 'SpellIcons'), os.path.join(site, 'Icons', 'SummonIcons')
     for rid in live:
         f = fields(game.node(rid))
+        link = refs(f.get('Large Icon Link'))
         s = dump.get(rid)
         name = s['name'] if s else alltexts.plain_name(text_of(T, rid, 'Screen Name'))
         unlock = refs(f.get('Required Unlock Side Properties'))
@@ -408,27 +431,29 @@ def build(game, T, site, icons, warn):
             written = amounts(s.get('casting_cost'))
             if sorted(a for a, t in written) != sorted(a for r, a in cost):
                 warn.append('%s: the dump costs %s, the game %s; is the dump older?' % (name, s.get('casting_cost'), [a for r, a in cost]))
-            icon = None
-            if s.get('icon') and os.path.exists(os.path.join(spell_dir, s['icon'] + '.png')) and s['id'] not in WRONG_ICON: icon = 'SpellIcons/' + s['icon'] + '.png'
-            elif os.path.exists(os.path.join(site, 'Icons', 'SummonIcons', s['id'] + '.png')): icon = 'SummonIcons/' + s['id'] + '.png'
+            icon = 'SpellIcons/' + s['icon'] + '.png' if s.get('icon') and os.path.exists(os.path.join(spell_dir, s['icon'] + '.png')) else None
         else:
             kind_html = next((kind_of_screen[n] for n in names(f.get('ScreenTypeLink')) if n in kind_of_screen), '')
             description = text_of(T, rid, 'Screen Description')
-            key = key_of(name)
-            written = icons.write(refs(f.get('Large Icon Link')), spell_dir, key)
+            written = icons.write(link, spell_dir, key_of(name))
             icon = 'SpellIcons/' + written if written else None
+        sid = s['id'] if s else key_of(name)
+        units = [u['slug'] for u in (s or {}).get('summoned_units', [])]
+        if not icon or draws_unit(f, units) and not art_for(icons.name(link), name):
+            if os.path.exists(os.path.join(capture_dir, sid + '.png')): icon = 'SummonIcons/%s.png' % sid
+            else: warn.append('%s: %s; no Icons/SummonIcons/%s.png, the unit as the game draws it' % (
+                name, 'no icon' if not icon else 'the game draws the unit it summons, its icon is not its own (%s)' % icons.name(link), sid))
         came = sources.of(unlock, rid)
         spawns, offers = spawn_categories(game, rid, sets_of, weight_of, units_of_set)
         page, tabs = spell_tabs(plain(kind_html), came)
         if not page:
             warn.append('%s: no page for the kind "%s"' % (name, plain(kind_html)))
             continue
-        if not icon: warn.append('%s: no icon' % name)
-        made.append({'key': s['id'] if s else key_of(name), 'id': s['id'] if s else key_of(name), 'name': name, 'variant': None, 'page': page, 'tabs': tabs,
+        made.append({'key': sid, 'id': sid, 'name': name, 'variant': None, 'page': page, 'tabs': tabs,
                      'type': kind_html, 'tactical': game.cls(rid) == 'TCombatSpecialOperationR', 'cost': worded(cost, name), 'op': op,
                      'upkeep': worded(upkeep, name), 'unit_upkeep': worded(unit_upkeep(rid, name), name), 'description': description,
                      'requisites': [e['requisite'] for e in (s or {}).get('enchantment_requisites', [])],
-                     'units': [u['slug'] for u in (s or {}).get('summoned_units', [])], 'spawns': spawns, 'offers': offers,
+                     'units': units, 'spawns': spawns, 'offers': offers,
                      'sources': came, 'tier': tier_of(came),
                      'affinities': spell_affinities(came, f), 'dlc': dlc_of(game, rid), 'icon': icon, '_label': game.name(rid)})
 
@@ -545,11 +570,6 @@ def artifacts(game, T, site, dump, warn):
     for text, e in old.items():
         if text not in out: warn.append('%s: in the list, not in the game' % e['name'])
     return [out[t] for t in old if t in out]
-
-
-# the dump's icon for these is another spell's (Data/src/dataloader.js, incorrectIconOverrideList)
-WRONG_ICON = {'summon_zealot', 'summon_lightbringer', 'conjure_divine_beacon', 'summon_lesser_snow_spirit', 'summon_wind_rager', 'summon_balor',
-              'summon_lesser_magma_spirit', 'summon_horned_god', 'summon_corrupt_soul', 'summon_lesser_light_spirit', 'summon_blessed_soul'}
 
 
 def main():

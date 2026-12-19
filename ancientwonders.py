@@ -274,11 +274,8 @@ class GameIcons:
                 self.images[lib] = (library, dict(library.images()))
                 self.ids[lib] = realmtraits.atlas_names(path)
 
-    def write(self, link, folder, key):
-        """a reference list's first icon as <folder>/<key>.png, written once (an image already on the site is kept);
-        the file's name, None if the icon can't be read"""
-        out = os.path.join(folder, key + '.png')
-        if os.path.exists(out): return key + '.png'
+    def _image(self, link):
+        """(library, image name) of a reference list's first icon, None if it names no image that can be read"""
         raw = self.game.raw.get(link[0][1]) if link else None
         m = tmlicons.TXA.search(raw) if raw else None
         if not m or m.group(1).decode() not in self.images: return None
@@ -287,7 +284,22 @@ class GameIcons:
         length = struct.unpack_from('<I', raw, at)[0]
         ident = struct.unpack_from('<I', raw, at + 4 + length)[0] if at + 8 + length <= len(raw) else 0
         found = self.ids[lib].get(int(m.group(2)), {}).get(ident - 1)
-        if not found or found not in self.images[lib][1]: return None
+        return (lib, found) if found and found in self.images[lib][1] else None
+
+    def name(self, link):
+        """the name of a reference list's first icon's image (TomeIcon_StrategicSpell_SummonIrregulars), None if it names
+        none that can be read"""
+        found = self._image(link)
+        return found[1] if found else None
+
+    def write(self, link, folder, key):
+        """a reference list's first icon as <folder>/<key>.png, written once (an image already on the site is kept);
+        the file's name, None if the icon can't be read"""
+        out = os.path.join(folder, key + '.png')
+        if os.path.exists(out): return key + '.png'
+        found = self._image(link)
+        if not found: return None
+        lib, found = found
         tex = self.images[lib][1][found]
         if tex['format'] != clbicons.RGBA: return None
         clbicons.write_png(out, tex['width'], tex['height'], self.images[lib][0].pixels(tex))
