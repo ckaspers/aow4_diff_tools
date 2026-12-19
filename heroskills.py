@@ -27,7 +27,7 @@ import argparse, collections, datetime, json, os, re, sys
 import aow4diff, alltexts, tooltips
 from ancientwonders import text_of
 from citytree import Game, fields, msgid, hexid, refs, value
-from spells import holders
+from spells import holders, unit_has, GENERAL_TRAIT_TEXT
 
 # what holds a skill without giving it: another skill (an old tree's prerequisite), an effect
 NOT_GIVERS = {'THeroSkill', 'TFXResource'}
@@ -207,17 +207,13 @@ def ambition_rewards(game, T, site):
              for g in a['ambitions'] for r in g['reward_properties']}
     out = {}
     for rid in game.of_class('THeroTraitProperty'):
-        f = fields(game.node(rid))
-        if msgid(f.get('Screen Description')) != 'HERO_TRAIT@COMBAT_GENERAL@DESCRIPTION': continue
+        if msgid(fields(game.node(rid)).get('Screen Description')) != GENERAL_TRAIT_TEXT: continue
         name = plain(text_of(T, rid, 'Screen Name'))
         if name not in names: continue
-        links = []
-        for n, p in refs(f.get('Unit Properties')):
-            tag = value(fields(game.node(p)).get('DataStoreTag')) if p in game.raw else None
-            if tag: links.append(T.grouped('PROPERTIES', tag, 'Hyperlink'))
-            else: print('  ambition reward %s: a property with no tag to link (%s)' % (name, n))
-        if links:
-            out[name] = text_of(T, rid, 'Screen Description') + '<bulletlist>' + ''.join('<bullet>%s</bullet>' % l for l in links) + '</bulletlist>'
+        missing = []
+        more = unit_has(game, T, rid, missing)
+        for n in missing: print('  ambition reward %s: a property with no tag to link (%s)' % (name, n))
+        if more: out[name] = text_of(T, rid, 'Screen Description') + more
     return out
 
 

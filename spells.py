@@ -17,7 +17,10 @@ dump leaves out, or a value it lost ("a -hex radius"), is filled here.
              from: {category: {options, weights}}), sources, tier, affinities, dlc, icon (the dump's, or the game's for
              what it leaves out, in Icons/SpellIcons; a hand capture in Icons/SummonIcons/<id>.png of the unit the game
              draws in its place when the spell has none, or summons one unit and its icon isn't art made for it:
-             draws_unit, art_for; a warning names one without its capture)
+             draws_unit, art_for; a warning names one without its capture); trade and captain, of a spell a
+             dwelling's House Trade unlocks (Pirate Bond's six captains, with the tome's Conjure Pirate Captain):
+             trade {dwelling: FreeCities.json's id, state: the bond it takes, cost [[amount, icon]]}, captain {traits
+             [{name, text}], classes: the hero classes the captain can be, the game's names} (house_trade)
     siege    key, id, name, tab, cost, damage, description, sources, tier, affinities, dlc, icon
     sources  kind (Tome, Magic Victory, Hero Skill, Artifact, Secret Spell, Ancient Wonder, Landmark, Cosmic Happening, City Structure,
              Culture, Trait, Ruler), name, and of a tome its id, tier, icon, affinities
@@ -79,6 +82,57 @@ def art_for(image, name):
     prefers the art); not Summon Balor's TomeIcon_StrategicSpell_SummonIrregulars, Summon Banshee's ..._RaiseZombie, nor
     Summon Zealot's Pantheon_BerserkersGreataxe, no spell's art, which the game leaves in icons it draws the unit over"""
     return bool(image and re.match(r'(TomeIcon|SpellIcon)_', image)) and name_words(image.split('_')[-1]) == name_words(name)
+
+
+GENERAL_TRAIT_TEXT = 'HERO_TRAIT@COMBAT_GENERAL@DESCRIPTION'
+
+
+def unit_has(game, T, rid, missing):
+    """what a hero trait (THeroTraitProperty) whose text is the game's general "Unit has:" gives, which that text leaves
+    out: a bullet for each of its Unit Properties, linked by its DataStoreTag as the game's texts link it (Intimidating:
+    Intimidating Aura, Vicious Killer), '' where it has none. missing: the names of properties with no tag to link"""
+    links = []
+    for n, p in refs(fields(game.node(rid)).get('Unit Properties')):
+        tag = value(fields(game.node(p)).get('DataStoreTag')) if p in game.raw else None
+        if tag: links.append(T.grouped('PROPERTIES', tag, 'Hyperlink'))
+        else: missing.append(n)
+    return '<bulletlist>' + ''.join('<bullet>%s</bullet>' % l for l in links) + '</bulletlist>' if links else ''
+
+
+def trait_text(game, T, rid, missing):
+    """a hero trait's text, the game's, with what it gives where that is its general "Unit has:" (unit_has)"""
+    text = text_of(T, rid, 'Screen Description')
+    if msgid(fields(game.node(rid)).get('Screen Description')) == GENERAL_TRAIT_TEXT: text += unit_has(game, T, rid, missing)
+    return text
+
+
+def object_fields(node, wanted):
+    """the fields of each object in a resource that has all the wanted fields, in order"""
+    out = []
+    def walk(n):
+        if isinstance(n, tuple) and n and n[0] == 'o':
+            f = {k: v for k, t, v in n[2]}
+            if all(w in f for w in wanted): out.append(f)
+            for k, t, v in n[2]: walk(v)
+        elif isinstance(n, tuple) and n and n[0] == 'l':
+            for x in n[1]: walk(x)
+    walk(node)
+    return out
+
+
+def hero_alias(game, rid):
+    """the alias of the hero a spell brings into combat (a TTacticalPositionSummonHeroEffect's Hero Alias, reached through
+    its targeters and effects), None for other spells"""
+    seen, todo = set(), [(rid, 0)]
+    while todo:
+        r, depth = todo.pop(0)
+        if r in seen or r not in game.raw: continue
+        seen.add(r)
+        found = value(fields(game.node(r)).get('Hero Alias'))
+        if found: return found
+        for n, i in alltexts.all_refs(game.node(r)):
+            if depth < 4 and i in game.raw and re.search(r'Targeter|Effect', game.cls(i)): todo.append((i, depth + 1))
+    return None
 
 
 def dump_text(s):
@@ -234,6 +288,20 @@ class Sources:
             if any(group in self.tomes for n, group in refs(f.get('Group Link'))): continue
             for n, p in refs(f.get('Required Side Properties')):
                 for m, sub in refs(f.get('Sub Skills')): self.tome_of_sub[sub].extend(tome_of_prop.get(p, []))
+        # a skill a dwelling's House Trade unlocks (a THouseTradeSkillOptionR's Unlocked Grid Skill), by its sub-skills:
+        # (the dwelling's upgrade set, whose Mandatory entries hold the trade, the trade). Pirate Bond's six captains,
+        # each traded for with the Pirate Dwelling whose captain it conjures
+        self.trade_of_sub = {}
+        for rid in game.of_class('THouseUpgradeSetSettings'):
+            f = fields(game.node(rid))
+            entries = fields(f['Mandatory']).get('Entries') if f.get('Mandatory') else None
+            for entry in (entries[1] if entries and entries[0] == 'l' else []):
+                for n, upgrade in refs(fields(entry).get('Pick One')):
+                    if upgrade not in game.raw: continue
+                    for w, m, t in stale.refs(game.node(upgrade)):
+                        if t not in game.raw or game.cls(t) != 'THouseTradeSkillOptionR': continue
+                        for k, grid in refs(fields(game.node(t)).get('Unlocked Grid Skill')):
+                            for j, sub in refs(fields(game.node(grid)).get('Sub Skills')): self.trade_of_sub[sub] = (rid, t)
         # the structure whose threshold bonus it is
         self.landmark = {}
         for rid in game.of_class('TStructureR'):
@@ -290,6 +358,13 @@ class Sources:
     def tome(self, t):
         return {'kind': 'Tome', 'name': t['name'], 'id': t['id'], 'tier': t.get('tier'), 'icon': t.get('icon'),
                 'affinities': sorted({AFFINITIES[a] for a in re.findall(r'<(\w+)></', t.get('affinities') or '') if a in AFFINITIES})}
+
+    def trade(self, props):
+        """(dwelling set, House Trade) of a spell a dwelling's House Trade unlocks, None for the others"""
+        for n, p in props:
+            for u in self.users.get(p, ()):
+                if u in self.trade_of_sub: return self.trade_of_sub[u]
+        return None
 
     def of(self, props, own):
         out = {}
@@ -398,6 +473,54 @@ def build(game, T, site, icons, warn):
             if resource not in icon_of: warn.append('%s: a cost in a resource with no known icon, %s' % (name, resource))
         return [[amount, icon_of.get(resource, 'mana')] for resource, amount in rows]
 
+    import freecities    # here: it imports this module
+    set_name = lambda r: freecities.snake(T.T.get(msgid(fields(game.node(r)).get('Screen Name')), game.name(r)))
+    set_names = collections.Counter(set_name(r) for r in game.of_class('THouseUpgradeSetSettings'))
+
+    def dwelling_id(set_rid):
+        """a dwelling's upgrade set's id in FreeCities.json, made as freecities.py makes it (which runs after this): its
+        name, with its affinity where two sets have the name (a Pirate Dwelling personality's)"""
+        base = set_name(set_rid)
+        if set_names[base] < 2: return base
+        for entry in (fields(fields(game.node(set_rid)).get('Mandatory')).get('Entries') or ('l', []))[1]:
+            if value(fields(entry).get('Name')) == 'Affinity Side Property':
+                for n, p in refs(fields(entry).get('Pick One')):
+                    affinity = freecities.affinity_of(game, p, T.T)
+                    if affinity: return base + '_' + freecities.snake(affinity)
+        warn.append('%s: two sets have its name and it has no affinity' % game.name(set_rid))
+        return base
+
+    def house_trade(rid, unlock, name):
+        """(trade, captain) of a spell a dwelling's House Trade unlocks, (None, None) for the others. trade: the dwelling
+        (FreeCities.json's id), the bond it takes (its Minimum Diplomatic State's link, as the game writes it) and its cost.
+        captain: of a Pirate Dwelling's captain spell, the captain its set defines (its Mandatory entry whose upgrade holds
+        hero definitions, each with the Alias the spell's summon effect names): the trait they have, the game's text
+        (none for the Gold-Cursed), and the hero classes they can be (each definition's archetype, in the game's order)"""
+        found = sources.trade(unlock)
+        if not found: return None, None
+        set_rid, t = found
+        f = fields(game.node(t))
+        state = refs(f.get('Minimum Diplomatic State Requirement'))
+        trade = {'dwelling': dwelling_id(set_rid), 'state': text_of(T, state[0][1], 'Hyperlink') if state else None,
+                 'cost': worded(resources(f.get('Trade Cost')), name)}
+        alias = hero_alias(game, rid)
+        if not alias: return trade, None
+        heroes = []
+        for entry in (fields(fields(game.node(set_rid)).get('Mandatory')).get('Entries') or ('l', []))[1]:
+            for n, upgrade in refs(fields(entry).get('Pick One')):
+                if upgrade in game.raw: heroes += [h for h in object_fields(game.node(upgrade), ('Alias', 'HeroArchetypeLink')) if value(h['Alias']) == alias]
+        if not heroes:
+            warn.append('%s: its dwelling defines no hero %s' % (name, alias))
+            return trade, None
+        traits = list(dict.fromkeys(i for h in heroes for n, i in refs(h.get('Traits')) if i in game.raw))
+        missing = []
+        captain = {'traits': [{'name': alltexts.plain_name(text_of(T, i, 'Screen Name')), 'text': trait_text(game, T, i, missing)} for i in traits]}
+        for n in missing: warn.append('%s: its captain\'s trait gives %s, which has no tag to link' % (name, n))
+        archetypes = list(dict.fromkeys(i for h in heroes for n, i in refs(h.get('HeroArchetypeLink')) if i in game.raw))
+        archetypes.sort(key=lambda i: int(value(fields(game.node(i)).get('Display Order')) or 0))
+        captain['classes'] = [text_of(T, i, 'Screen Name') for i in archetypes]
+        return trade, captain
+
     # what the dump calls a kind of spell, by the game's screen type
     kind_of_screen = {}
     for rid, s in dump.items():
@@ -449,13 +572,15 @@ def build(game, T, site, icons, warn):
         if not page:
             warn.append('%s: no page for the kind "%s"' % (name, plain(kind_html)))
             continue
+        trade, captain = house_trade(rid, unlock, name)
         made.append({'key': sid, 'id': sid, 'name': name, 'variant': None, 'page': page, 'tabs': tabs,
                      'type': kind_html, 'tactical': game.cls(rid) == 'TCombatSpecialOperationR', 'cost': worded(cost, name), 'op': op,
                      'upkeep': worded(upkeep, name), 'unit_upkeep': worded(unit_upkeep(rid, name), name), 'description': description,
                      'requisites': [e['requisite'] for e in (s or {}).get('enchantment_requisites', [])],
                      'units': units, 'spawns': spawns, 'offers': offers,
                      'sources': came, 'tier': tier_of(came),
-                     'affinities': spell_affinities(came, f), 'dlc': dlc_of(game, rid), 'icon': icon, '_label': game.name(rid)})
+                     'affinities': spell_affinities(came, f), 'dlc': dlc_of(game, rid), 'icon': icon, '_label': game.name(rid),
+                     **({'trade': trade} if trade else {}), **({'captain': captain} if captain else {})})
 
     # the same spell given by several tomes is one card; different texts under one id tell what they're for
     together = {}
