@@ -6,7 +6,8 @@ sub-culture or tome it belongs to, read from the live game, with a mod on top if
 Run it after copying a new DUMPALL dump into the website: it reads the site's
 Data/EN/StructureUpgrades.json and Data/EN/Tomes.json, and writes Data/GEN/CityTreeLinks.json, and beside
 it StructurePredictions.json: the resids of every structure whose Show Prediction is off, each one's Help Text, the
-units each structure unlocks, and those each society trait (traits, by the dump's trait id) and hero skill (skills) unlocks.
+units each structure unlocks, and those each society trait (traits, by the dump's trait id) and hero skill (skills) unlocks,
+and the structures no player can get (unobtainable, {resid: why}).
 The site folder is --site, else config.json's "site". The mod is --acp, else the first .acp in the
 Mods folder; --no-mod (or no mod installed) reads the game alone.
 
@@ -420,6 +421,36 @@ def structure_extras(game, site):
             dict(sorted(unlocks.items(), key=lambda x: int(x[0]))))
 
 
+def unobtainable(game, site):
+    """{resid: why} of the dump's structures no player can get (2026-12-21, the maintainer: "All unobtainable structures
+    should be excluded"), which the site's Search leaves out:
+    - one needing a property nothing gives, in its MustHave, Required or Required Side Properties: what only the
+      structures needing it hold ("Hero Cap Structure Unlock - Player Property": the Hero Cap buildings), or one named so
+      (`Wizard Tower - Unreachable Player Property`, how the game and the mod switch a building off: the Focus Crystals, the
+      Rooms of Recall, the Wood Conjurer)
+    - a city building nothing names: the game offers them by lists (City Core, a culture's City Settings, an unlock, a
+      dwelling's City Core, an operation, an event), so one on none is no longer built (Woodworker, Forester's Guild, the
+      Outpost Teleporter, whose operation builds the Teleporter improvement). Not a province improvement: the Magic Victory
+      structures are on no list, placed by their Requisites (Doomsday Structure Requisite)
+    The ids are found in the resources' raw data (spells.holders), as a script's links aren't decoded."""
+    from spells import holders, OUT_OF_REACH
+    dump = json.load(open(os.path.join(site, 'Data', 'EN', 'StructureUpgrades.json'), encoding='utf-8-sig'))
+    S = {hexid(e['resid']): e for e in dump if hexid(e['resid']) in game.raw and game.cls(hexid(e['resid'])) == 'TStructureUpgradeR'}
+    needs = {rid: [(n.strip(), i) for k in ('MustHaveStructureProperties', 'RequiredStructureProperties', 'RequiredSideProperties')
+                   for n, i in refs(fields(game.node(rid)).get(k)) if i in game.raw] for rid in S}
+    held = holders(game, list(S) + list({i for ps in needs.values() for n, i in ps}))
+    out = {}
+    for rid, e in S.items():
+        for n, i in needs[rid]:
+            if OUT_OF_REACH.search(n) or all(h in needs and (n, i) in needs[h] for h in held.get(i, ())):
+                out[str(e['resid'])] = 'Needs %s, which nothing gives' % n
+                break
+        else:
+            if not e.get('is_sector_upgrade') and not held.get(rid):
+                out[str(e['resid'])] = 'Nothing builds it'
+    return dict(sorted(out.items(), key=lambda x: int(x[0])))
+
+
 def trait_units(game, site):
     """{trait id: [unit ids]} of the society traits that unlock units, by their Side and Colony Properties (Tidecallers:
     "Structure Prop - Tidecallers", which water units need). The dump's trait is found by its icon"""
@@ -474,13 +505,15 @@ def main():
 
     hidden, help_texts, unlocks = structure_extras(game, site)
     traits, skills = trait_units(game, site), skill_units(game, site)
+    off = unobtainable(game, site)
     pred = os.path.join(os.path.dirname(out), 'StructurePredictions.json')
     with open(pred, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({k: data[k] for k in ('generated', 'build', 'mod')} | {'hidden': hidden, 'help': help_texts, 'units': unlocks,
-                                                                       'traits': traits, 'skills': skills}, f, indent=1, ensure_ascii=False)
+                                                                       'traits': traits, 'skills': skills, 'unobtainable': off},
+                  f, indent=1, ensure_ascii=False)
         f.write('\n')
-    print('%d structures with Show Prediction off, %d with a help text; units unlocked by %d structures, %d society traits, %d hero skills -> %s'
-          % (len(hidden), len(help_texts), len(unlocks), len(traits), len(skills), pred))
+    print('%d structures with Show Prediction off, %d with a help text; units unlocked by %d structures, %d society traits, %d hero skills;'
+          ' %d no player can get -> %s' % (len(hidden), len(help_texts), len(unlocks), len(traits), len(skills), len(off), pred))
 
 
 if __name__ == '__main__':

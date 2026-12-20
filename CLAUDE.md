@@ -162,8 +162,18 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   same only when the two copies' scripts match (a diff of copy against copy). `mark_unmerged` runs on each
   side. Viewer: `compare_template.html` (its own page, not `template.html`).
 - `citytree.py` standalone: city tree links for the website (`Game` = game + mod packs +
-  overrides, `build` → roots, cultures, structures; `structure_extras`, `trait_units`, `skill_units` → StructurePredictions.json).
-  Imports the modules above, changes none.
+  overrides, `build` → roots, cultures, structures; `structure_extras`, `trait_units`, `skill_units`, `unobtainable` → StructurePredictions.json).
+  Imports the modules above, changes none. `unobtainable` (2026-12-21, the maintainer: "All unobtainable structures should be
+  excluded", for the site's Search) is {resid: why} of the dump's structures no player can get: one needing a property
+  nothing gives in its MustHave, Required or Required Side Properties (named so, `spells.OUT_OF_REACH`: Wizard Tower -
+  Unreachable Player Property, the Focus Crystals, Rooms of Recall and Wood Conjurer; or held only by the structures
+  needing it, `spells.holders`: Hero Cap Structure Unlock - Player Property), and a city building no resource names, as
+  the game offers them by lists (City Core, City Settings, unlocks, a dwelling's City Core, operations, events): the
+  Woodworker, Forester's Guild, Forager's Market, (Unused) Hero's Quarters, Eldritch Walls, Outpost - Teleporter (its
+  operation's Upgrade Link is Teleporter - Improvement), the Feudal Keep and Nomad Commune. Not a province improvement:
+  the 18 Magic Victory structures are named by nothing, placed by their Requisites (Doomsday Structure Requisite). 21
+  with the mod, 19 without (the Rooms of Recall); none is on the City Tree. `spells` is imported in the function, as it
+  imports `citytree`.
 - A pickup (`TPickupR`) names itself in `ScreenName`, without the space other resources have: `alltexts` reads it for a
   `GLOBAL.PICKUPS.<tag>` link ("Abandoned Egg Cluster", not the tag's "Water egg pickup guarded").
 - `alltexts.py` standalone: the website's `Data/EN/all.json` and `concept_tooltips.json` from the live game with the mod (`Texts`: GLOBAL
