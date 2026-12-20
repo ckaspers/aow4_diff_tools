@@ -396,11 +396,21 @@ class Sources:
         return None
 
     def of(self, props, own):
-        out = {}
+        """what gives a spell or siege project its properties. One needing several needs them all (Conjure Elemental: its
+        tome's skill and that affinity dominant; an Age of: its unlock and a Tier V tome; Soul Drain Ritual: Thrall Unlock,
+        Soul Unlock and Thrall Conversion Unlock): its sources are those giving the most of them (the maintainer,
+        2026-12-20: Soul Drain Ritual and Thrall Effigy are only the Eldritch Sovereign's and the Elder Vampire's, whose
+        Enthralling Presence and Vampire Castle give two; Heart of the Maer, which gives Soul Unlock alone, is none)"""
+        out, gives = {}, collections.defaultdict(set)
         for n, p in props:
             for u in self.users.get(p, ()):
                 if u == own: continue
-                for s in self.one(u): out.setdefault((s['kind'], s['name']), s)
+                for s in self.one(u):
+                    out.setdefault((s['kind'], s['name']), s)
+                    gives[(s['kind'], s['name'])].add(p)
+        if len(props) > 1 and out:
+            most = max(len(g) for g in gives.values())
+            out = {k: s for k, s in out.items() if len(gives[k]) == most}
         order = ('Tome', 'Magic Victory', 'Hero Skill', 'Secret Spell', 'Artifact', 'Ancient Wonder', 'Landmark', 'Cosmic Happening', 'Oceanic Happening',
                  'City Structure', 'Culture', 'Trait', 'Ruler')
         return sorted(out.values(), key=lambda s: (order.index(s['kind']), s['name']))
@@ -715,10 +725,14 @@ def artifacts(game, T, site, dump, warn):
     upstream's, found by text id"""
     needed_by = units_needing(game, site)
     old = {e['extraLookup']: e for e in json.load(open(os.path.join(site, 'Data', 'GEN', 'Relics.json'), encoding='utf-8-sig'))}
-    spells_of = collections.defaultdict(list)
+    # a spell needs all its unlock properties: an artifact unlocks it if it gives them all (Heart of the Maer gives Soul
+    # Drain Ritual's and Thrall Effigy's Soul Unlock, not their Thrall Unlock or Thrall Conversion Unlock)
+    spells_of, needs = collections.defaultdict(list), {}
     for rid, s in dump.items():
         if rid in game.raw and s['id'] not in NOT_SPELLS:
-            for n, p in refs(fields(game.node(rid)).get('Required Unlock Side Properties')): spells_of[p].append(s['id'])
+            need = [p for n, p in refs(fields(game.node(rid)).get('Required Unlock Side Properties'))]
+            for p in need: spells_of[p].append(s['id'])
+            needs.setdefault(s['id'], []).append(set(need))    # spells sharing an id: each its own
     out = {}
     for rid in game.of_class('TTokenDefinition'):
         name = game.name(rid)
@@ -729,7 +743,8 @@ def artifacts(game, T, site, dump, warn):
         if not e:
             warn.append('%s: an artifact the site has no picture for' % name)
             continue
-        spells = list(dict.fromkeys(i for n, p in refs(f.get('Properties')) for i in spells_of.get(p, [])))
+        props = [p for n, p in refs(f.get('Properties'))]
+        spells = [i for i in dict.fromkeys(i for p in props for i in spells_of.get(p, [])) if any(n <= set(props) for n in needs[i])]
         units = units_of([p for n, p in refs(f.get('Properties'))], needed_by)
         out[text] = {**e, 'name': alltexts.plain_name(text_of(T, rid, 'Screen Name')), **({'spell': [{'id': i} for i in spells]} if spells else {}),
                      **({'unit_unlock': [{'id': i} for i in units]} if units else {})}
