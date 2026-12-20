@@ -22,8 +22,12 @@ dump leaves out, or a value it lost ("a -hex radius"), is filled here.
              trade {dwelling: FreeCities.json's id, state: the bond it takes, cost [[amount, icon]]}, captain {traits
              [{name, text}], classes: the hero classes the captain can be, the game's names} (house_trade)
     siege    key, id, name, tab, cost, damage, description, sources, tier, affinities, dlc, icon
-    sources  kind (Tome, Magic Victory, Hero Skill, Artifact, Secret Spell, Ancient Wonder, Landmark, Cosmic Happening, City Structure,
-             Culture, Trait, Ruler), name, and of a tome its id, tier, icon, affinities
+    sources  kind (Tome, Magic Victory, Hero Skill, Artifact, Secret Spell, Ancient Wonder, Landmark, Cosmic Happening, Oceanic
+             Happening, City Structure, Culture, Trait, Ruler), name (the game's: a sub-culture's "<culture>: <sub-culture>",
+             a ruler's its main type's, Storm Giant King), of a tome its id, tier, icon, affinities, of a wonder or a
+             happening its tab on its page (a wonder's tier, a Cosmic happening's group, an Oceanic one's Minor or Major).
+             A happening's are its events (an Oceanic one's prizes too) and what a pack holding it alone holds (the Fey
+             Invasion's scripts: Toll of Seasons)
     sites    id, name, type, link, image, units: the wonders, landmarks and Oceanic happenings that give units, for a unit's page
     left_out name, why: spells the game has and no one can get, which the old pages listed
 
@@ -38,7 +42,7 @@ from ancientwonders import GameIcons, text_of
 from spawnsets import category_sets
 from citytree import Game, fields, refs, names, tags, value, msgid, hexid, units_needing, units_of
 from enchantments import unit_upgrades
-from worldmap import dlc_of, key_of
+from worldmap import dlc_of, key_of, happening_group, schedule, story_events, text_of as wm_text
 
 SPELL_CLASSES = ('TCombatSpecialOperationR', 'TSustainedSpecialOperationR', 'TInstantSpecialOperationR',
                  'TRaceTransformationSpecialOperationR', 'TDoomsdaySpecialOperationR', 'TMapSpecialOperationR',
@@ -269,6 +273,26 @@ class Sources:
         self.tomes = {hexid(t['resid']): t for t in read('Data', 'EN', 'Tomes.json')}
         self.wonders = {w['name'].lower(): w for w in read('Data', 'GEN', 'AncientWonders.json')['wonders']}
         self.happenings = {plain(h['name']).lower(): h for h in read('Data', 'GEN', 'Happenings.json')['happenings']}
+        # a happening's events are its (story_events: an Oceanic one's prizes too, The Great Flood's "The Great Flooding"
+        # events), and so is what a pack holding one happening alone holds (the Fey Invasion's scripts, Toll of Seasons'):
+        # Happenings.json's, by the happening's Name
+        self.happening_of, keys_of_pack = {}, collections.defaultdict(set)
+        for rid in game.of_class('TScriptedWorldCrisisResource'):
+            group, category = happening_group(game, rid)
+            h = self.happenings.get(plain(wm_text(T, rid, 'Name')).lower()) if group else None
+            if not h: continue
+            keys_of_pack[game.pack[rid]].add(h['key'])
+            for ev in story_events(game, rid, schedule(game, rid), follow=group == 'Oceanic'): self.happening_of.setdefault(ev, h)
+        keyed = {h['key']: h for h in self.happenings.values()}
+        self.happening_of_pack = {p: keyed[next(iter(ks))] for p, ks in keys_of_pack.items() if len(ks) == 1}
+        # a tome's kind by its Tags (tomes.tome_kind): Pact, General, Culture
+        from tomes import tome_kind    # here: it imports this module
+        self.tome_kind = {t['id']: tome_kind(set(tags(fields(game.node(rid)).get('Tags')))) for rid, t in self.tomes.items() if rid in game.raw}
+        # a sub-culture's culture, for its name ("Primal: Mire Crocodile")
+        from unitextras import subculture_givers    # here: it imports this module
+        self.culture_of = {sub: culture for culture, subs in subculture_givers(game) for sub in subs}
+        # a ruler type's name, its THeroMainType's (Storm Giant King), by the Lord Type Template it names
+        self.ruler = {t: self.named(r) for r in game.of_class('THeroMainType') for n, t in refs(fields(game.node(r)).get('Lord Type Template'))}
         # a small id can turn up in a resource's numbers: its decoded links say whether it really holds one. Not for the
         # others, as a script's links aren't decoded (a story event's AddProperty)
         self.users = {p: {u for u in us if int(p[8:], 16) >= 0x100 or p in {r for w, n, r in stale.refs(game.node(u))}} for p, us in holders(game, props).items()}
@@ -335,25 +359,28 @@ class Sources:
             if 'Arcanum Adventure' in name: return [{'kind': 'Secret Spell', 'name': 'Secret Spell'}]
             m = re.match(r'Exploration Site Event - T\d - \s*(.+?):', name)
             if m: return [self.wonder(m.group(1))]
-            m = re.match(r'Minor Happening \(Cosmic\) - (.+?) - ', name)
-            if m: return [self.happening(m.group(1))]
-            return []
-        if cls == 'TSectorBaseR': return [self.wonder(re.sub(r'\s*Structure$', '', name))]
+            if u in self.happening_of: return [self.happening(self.happening_of[u])]
+        if cls in ('TStoryEventResource', 'TTriggerR', 'TTriggerMacroAction') and game.pack[u] in self.happening_of_pack:
+            return [self.happening(self.happening_of_pack[game.pack[u]])]
+        if cls == 'TStoryEventResource': return []
+        if cls == 'TSectorBaseR': return [self.wonder(self.named(u, re.sub(r'\s*Structure$', '', name)))]
         if cls == 'TSectorThresholdColonyProperty': return [{'kind': 'Landmark', 'name': self.landmark.get(u) or re.sub(r' Landmark - .*$', '', name)}]
         if cls == 'TStructureUpgradeR': return [{'kind': 'City Structure', 'name': self.named(u)}]
-        if cls == 'TFactionPropertyGiver': return [{'kind': 'Culture', 'name': re.sub(r'\s*- Faction Property Giver$', '', name).replace(' Subculture - ', ': ')}]
+        if cls == 'TFactionPropertyGiver':
+            culture = self.culture_of.get(u)
+            return [{'kind': 'Culture', 'name': (self.named(culture) + ': ' if culture else '') + self.named(u)}]
         if cls == 'TRaceTrait': return [{'kind': 'Trait', 'name': self.named(u, name.split(' - ')[0])}]
-        if cls == 'TLordTypeTemplate': return [{'kind': 'Ruler', 'name': name.replace('Lord Type Template - ', '').replace(' - ', ': ')}]
-        if 'Fey Invasion' in name: return [self.happening('Toll of Seasons')]
+        if cls == 'TLordTypeTemplate': return [{'kind': 'Ruler', 'name': self.ruler.get(u) or name.replace('Lord Type Template - ', '').replace(' - ', ': ')}]
         return []
 
     def wonder(self, name):
         w = self.wonders.get(name.strip().lower())
         return {'kind': 'Ancient Wonder', 'name': w['name'] if w else name.strip(), 'tab': w['tier'] if w else None}
 
-    def happening(self, name):
-        h = self.happenings.get(name.strip().lower())
-        return {'kind': 'Cosmic Happening', 'name': plain(h['name']) if h else name.strip(), 'tab': h['group'] if h else None}
+    def happening(self, h):
+        """a Happenings.json happening as a source: an Oceanic one's tab is its kind (Minor, Major), a Cosmic one's its group"""
+        if h['group'] == 'Oceanic': return {'kind': 'Oceanic Happening', 'name': plain(h['name']), 'tab': h['category']}
+        return {'kind': 'Cosmic Happening', 'name': plain(h['name']), 'tab': h['group']}
 
     def tome(self, t):
         return {'kind': 'Tome', 'name': t['name'], 'id': t['id'], 'tier': t.get('tier'), 'icon': t.get('icon'),
@@ -372,15 +399,16 @@ class Sources:
             for u in self.users.get(p, ()):
                 if u == own: continue
                 for s in self.one(u): out.setdefault((s['kind'], s['name']), s)
-        order = ('Tome', 'Magic Victory', 'Hero Skill', 'Secret Spell', 'Artifact', 'Ancient Wonder', 'Landmark', 'Cosmic Happening', 'City Structure', 'Culture', 'Trait', 'Ruler')
+        order = ('Tome', 'Magic Victory', 'Hero Skill', 'Secret Spell', 'Artifact', 'Ancient Wonder', 'Landmark', 'Cosmic Happening', 'Oceanic Happening',
+                 'City Structure', 'Culture', 'Trait', 'Ruler')
         return sorted(out.values(), key=lambda s: (order.index(s['kind']), s['name']))
 
 
-def spell_tabs(kind, sources):
+def spell_tabs(kind, sources, tome_kind):
     """the page and tabs a spell is on, by its kind ("Damage/Debuff Spell" on both) and, of an enchantment, where it comes
     from: Tomes (General Research, an affinity's tome, and anything else anyone may find), Cultures, Dwellings (a dwelling's
-    pact, as the site's IsDwellingPact has it: Pirate Bond is a Free Captain's) and Happenings. Its affinities are the
-    page's filter"""
+    pact, a Pact by its tome's Tags as tome_kind has them: Pirate Bond is a Free Captain's) and Happenings. Its affinities
+    are the page's filter"""
     if kind in STRATEGIC: return 'Strategic', [STRATEGIC[kind]]
     if kind in TRANSFORMATION: return 'Transformation', [TRANSFORMATION[kind]]
     if kind == 'Combat Enchantment': return 'Tactical', ['Enchantment']
@@ -388,10 +416,10 @@ def spell_tabs(kind, sources):
     if kind == 'Unit Enchantment':
         tabs = []
         for s in sources:
-            if s['kind'] == 'Cosmic Happening': tabs.append('Happenings')
+            if s['kind'] in ('Cosmic Happening', 'Oceanic Happening'): tabs.append('Happenings')
             elif s['kind'] != 'Tome': continue
-            elif s['id'].endswith('_pact') or s['id'] == 'pirate_bond': tabs.append('Dwellings')
-            elif s['id'] == 'general_research' or s['affinities']: tabs.append('Tomes')
+            elif tome_kind.get(s['id']) == 'Pact': tabs.append('Dwellings')
+            elif tome_kind.get(s['id']) == 'General' or s['affinities']: tabs.append('Tomes')
             else: tabs.append('Cultures')
         return 'Enchantment', list(dict.fromkeys(tabs)) or ['Tomes']
     parts = re.sub(r' Spell$', '', kind).split('/')
@@ -568,7 +596,7 @@ def build(game, T, site, icons, warn):
                 name, 'no icon' if not icon else 'the game draws the unit it summons, its icon is not its own (%s)' % icons.name(link), sid))
         came = sources.of(unlock, rid)
         spawns, offers = spawn_categories(game, rid, sets_of, weight_of, units_of_set)
-        page, tabs = spell_tabs(plain(kind_html), came)
+        page, tabs = spell_tabs(plain(kind_html), came, sources.tome_kind)
         if not page:
             warn.append('%s: no page for the kind "%s"' % (name, plain(kind_html)))
             continue

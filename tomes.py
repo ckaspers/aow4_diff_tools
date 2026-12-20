@@ -44,6 +44,15 @@ SLUGS = ('spell_slug', 'unit_slug', 'upgrade_slug', 'siege_project_slug')
 CONTAINS = re.compile(r"^Contains '([^']+)'")
 
 
+def tome_kind(tg):
+    """a tome's kind by its Tags: Culture, General (General Research, which is Special too), Pact (the other Special
+    ones: Crystal, Eldritch, Pirate Bond), else None (an affinity's)"""
+    if CULTURE in tg: return 'Culture'
+    if GENERAL in tg: return 'General'
+    if SPECIAL in tg: return 'Pact'
+    return None
+
+
 def token_id(node):
     """a token link's id, stored as 8 bytes (low word first)"""
     raw = bytes.fromhex(node[1][2:]) if node[0] == 'v' else node[1] if node[0] == 'x' else b''
@@ -111,9 +120,7 @@ def build(game, site, texts, write_icon=lambda link: link[0][1]):
         e, tg = {}, tome_tags[r]
         points = casting_points(game, r, warn)
         if points: e['casting_points'] = points
-        if CULTURE in tg: e['kind'] = 'Culture'
-        elif GENERAL in tg: e['kind'] = 'General'
-        elif SPECIAL in tg: e['kind'] = 'Pact'
+        if tome_kind(tg): e['kind'] = tome_kind(tg)
         held = owner.get(r, [])
         if len(held) > 1: warn.append('%s is held by several cultures: %s' % (t['id'], held))
         if held:

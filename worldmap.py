@@ -184,11 +184,30 @@ EVENT_LABEL = {'Prelude': 'Prelude', 'Foreshadow': 'Foreshadowing', 'Foreshadowi
                '1st Prize': "The winner's prize", 'Participation Prize': "The others' prize"}
 
 
-def happening_events(game, T, rid, rows, needed_by, warn, follow=False):
-    """a happening's story: the events its schedule shows, each once, and with follow (the Oceanic ones) those they or it
-    hand on to (the prizes), found in its own pack by their id in the raw data, as a script's links aren't decoded; the
-    Cosmic ones share a pack, where a chance match would bring in another's. Each option's costs, rewards and the units the
-    properties it adds let cities draft (Mating Season's Feed the Spawning Shoals: Nimu, Seamare...)"""
+def happening_group(game, rid):
+    """(group, category) of a TScriptedWorldCrisisResource that is a happening any game can have, as Happenings.json has
+    it; group None for the others (a story realm's). An Oceanic one's category is told by happenings()"""
+    label = game.name(rid)
+    kind = (names(fields(game.node(rid)).get('EventTypeLink')) or [''])[0]
+    if HAPPENING_OUT.search(label): return None, ''
+    if SPECIAL.search(label): return 'Special', ''
+    group, category = None, ''
+    for pattern, g in HAPPENING_GROUP:
+        m = pattern.search(kind)
+        if m: group, category = g, m.group(1)
+    return group, category
+
+
+def schedule(game, rid):
+    """a happening's Scheduled Events entries"""
+    entries = fields(fields(game.node(rid)).get('Scheduled Events')).get('Entries')
+    return [fields(e) for e in (entries[1] if entries and entries[0] == 'l' else [])]
+
+
+def story_events(game, rid, rows, follow=False):
+    """a happening's events: those its schedule shows, each once, and with follow (the Oceanic ones) those they or it hand
+    on to (the prizes), found in its own pack by their id in the raw data, as a script's links aren't decoded; the Cosmic
+    ones share a pack, where a chance match would bring in another's"""
     own = [e for e in game.of_class('TStoryEventResource') if game.pack[e] == game.pack[rid] and 'DEPRECATED' not in game.name(e)]
     def linked(x):
         raw = game.raw[x]
@@ -196,6 +215,13 @@ def happening_events(game, T, rid, rows, needed_by, warn, follow=False):
     evs = list(dict.fromkeys(i for r in rows for n, i in refs(r.get('Story Events')) if i in game.raw and 'DEPRECATED' not in game.name(i)))
     if follow:
         for x in [rid] + list(evs): evs += [e for e in linked(x) if e not in evs]
+    return evs
+
+
+def happening_events(game, T, rid, rows, needed_by, warn, follow=False):
+    """a happening's story: its events (story_events), each with its options' costs, rewards and the units the properties
+    it adds let cities draft (Mating Season's Feed the Spawning Shoals: Nimu, Seamare...)"""
+    evs = story_events(game, rid, rows, follow)
     out, all_units = [], []
     for ev in evs:
         label = EVENT_LABEL.get(re.sub(r' Event$', '', game.name(ev).split(' - ')[-1].strip()))
@@ -279,15 +305,7 @@ def happenings(game, T, icons, pictures, site, warn):
     needed_by = units_needing(game, site)
     got = {}
     for rid in game.of_class('TScriptedWorldCrisisResource'):
-        label = game.name(rid)
-        kind = (names(fields(game.node(rid)).get('EventTypeLink')) or [''])[0]
-        group, category = None, ''
-        if not HAPPENING_OUT.search(label):
-            if SPECIAL.search(label): group, category = 'Special', ''
-            else:
-                for pattern, g in HAPPENING_GROUP:
-                    m = pattern.search(kind)
-                    if m: group, category = g, m.group(1)
+        group, category = happening_group(game, rid)
         if not group: continue
         f = fields(game.node(rid))
         # an Oceanic one's kind is in its tags: The Nevermoor's type, icon and crisis type are the Minor ones'
@@ -295,8 +313,7 @@ def happenings(game, T, icons, pictures, site, warn):
         name = text_of(T, rid, 'Name')
         if name in got: continue    # Toll of Seasons: the manager and the realm trait's
         name_id = msgid(f.get('Name')) or ''
-        schedule = fields(f.get('Scheduled Events')).get('Entries')
-        rows = [fields(e) for e in (schedule[1] if schedule and schedule[0] == 'l' else [])]
+        rows = schedule(game, rid)
         warning = next((int(value(r.get('Turn'))) for r in rows if value(r.get('Name')) == 'Triggering' and value(r.get('Turn'))), None)
         link = refs(f.get('Icon - Default'))
         icon = CATEGORY_ICON.get(link[0][0]) if link else None
