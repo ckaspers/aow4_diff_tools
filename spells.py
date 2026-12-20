@@ -20,8 +20,10 @@ dump leaves out, or a value it lost ("a -hex radius"), is filled here.
              draws_unit, art_for; a warning names one without its capture); trade and captain, of a spell a
              dwelling's House Trade unlocks (Pirate Bond's six captains, with the tome's Conjure Pirate Captain):
              trade {dwelling: FreeCities.json's id, state: the bond it takes, cost [[amount, icon]]}, captain {traits
-             [{name, text}], classes: the hero classes the captain can be, the game's names} (house_trade)
-    siege    key, id, name, tab, cost, damage, description, sources, tier, affinities, dlc, icon
+             [{name, text}], classes: the hero classes the captain can be, the game's names} (house_trade); requires,
+             of one needing several properties, those its sources don't all give: [{name, icon (of the resource the
+             property shows, Souls; else None), sources (what gives it, one of; a tome by its Initial Side Properties)}]
+    siege    key, id, name, tab, cost, damage, description, sources, tier, affinities, dlc, icon, requires
     sources  kind (Tome, Magic Victory, Hero Skill, Artifact, Secret Spell, Ancient Wonder, Landmark, Cosmic Happening, Oceanic
              Happening, City Structure, Culture, Trait, Ruler), name (the game's: a sub-culture's "<culture>: <sub-culture>",
              a ruler's its main type's, Storm Giant King), of a tome its id, tier, icon, affinities, of a wonder or a
@@ -293,6 +295,14 @@ class Sources:
         # a sub-culture's culture, for its name ("Primal: Mire Crocodile")
         from unitextras import subculture_givers    # here: it imports this module
         self.culture_of = {sub: culture for culture, subs in subculture_givers(game) for sub in subs}
+        # what a tome gives when it is researched, its Initial Side Properties (Tome of Souls: Soul Unlock), and the resource
+        # a property shows (a TIncomeResourceDefinition's Display Requirements: Soul Unlock, Souls): for what else a spell
+        # needs (also)
+        self.tome_gives = collections.defaultdict(list)
+        for rid, t in self.tomes.items():
+            if rid in game.raw and t['id']:
+                for n, p in refs(fields(game.node(rid)).get('Initial Side Properties')): self.tome_gives[p].append(t)
+        self.resource_of = {p: r for r in game.of_class('TIncomeResourceDefinition') for n, p in refs(fields(game.node(r)).get('Display Requirements'))}
         # a ruler type's name, its THeroMainType's (Storm Giant King), by the Lord Type Template it names
         self.ruler = {t: self.named(r) for r in game.of_class('THeroMainType') for n, t in refs(fields(game.node(r)).get('Lord Type Template'))}
         # a small id can turn up in a resource's numbers: its decoded links say whether it really holds one. Not for the
@@ -411,9 +421,30 @@ class Sources:
         if len(props) > 1 and out:
             most = max(len(g) for g in gives.values())
             out = {k: s for k, s in out.items() if len(gives[k]) == most}
-        order = ('Tome', 'Magic Victory', 'Hero Skill', 'Secret Spell', 'Artifact', 'Ancient Wonder', 'Landmark', 'Cosmic Happening', 'Oceanic Happening',
-                 'City Structure', 'Culture', 'Trait', 'Ruler')
-        return sorted(out.values(), key=lambda s: (order.index(s['kind']), s['name']))
+        return self.ordered(out.values())
+
+    ORDER = ('Tome', 'Magic Victory', 'Hero Skill', 'Secret Spell', 'Artifact', 'Ancient Wonder', 'Landmark', 'Cosmic Happening', 'Oceanic Happening',
+             'City Structure', 'Culture', 'Trait', 'Ruler')
+
+    def ordered(self, sources):
+        return sorted(sources, key=lambda s: (self.ORDER.index(s['kind']), s['name']))
+
+    def also(self, props, own, came):
+        """what else a spell needing several properties needs: each of them its sources don't all give, as (the resource
+        it shows or None, what gives it: one of). Soul Drain Ritual and Thrall Effigy need Souls (Soul Unlock, which a Souls
+        tome gives when researched, or Heart of the Maer; the maintainer, 2026-12-20: an Eldritch Sovereign has them only
+        with a Souls tome), an Age of a Tier V tome of its affinity. Not a property nothing names as a source gives
+        (Conjure Elemental's dominant affinity)"""
+        if len(props) < 2: return []
+        mine, out = {(s['kind'], s['name']) for s in came}, []
+        for n, p in props:
+            givers = {}
+            for t in self.tome_gives.get(p, []): givers.setdefault(('Tome', t['name']), self.tome(t))
+            for u in self.users.get(p, ()):
+                if u != own:
+                    for s in self.one(u): givers.setdefault((s['kind'], s['name']), s)
+            if givers and not mine <= set(givers): out.append((self.resource_of.get(p), self.ordered(givers.values())))
+        return out
 
 
 def spell_tabs(kind, sources, tome_kind):
@@ -513,6 +544,12 @@ def build(game, T, site, icons, warn):
             if resource not in icon_of: warn.append('%s: a cost in a resource with no known icon, %s' % (name, resource))
         return [[amount, icon_of.get(resource, 'mana')] for resource, amount in rows]
 
+    def also(props, rid, came):
+        """what else it needs (Sources.also): [{name, icon, sources}], name and icon those of the resource the property
+        shows (Souls), else None (an Age of's Tier V tome)"""
+        return [{'name': sources.named(r) if r else None, 'icon': icon_of.get(r) if r else None, 'sources': given}
+                for r, given in sources.also(props, rid, came)]
+
     import freecities    # here: it imports this module
     set_name = lambda r: freecities.snake(T.T.get(msgid(fields(game.node(r)).get('Screen Name')), game.name(r)))
     set_names = collections.Counter(set_name(r) for r in game.of_class('THouseUpgradeSetSettings'))
@@ -607,6 +644,7 @@ def build(game, T, site, icons, warn):
             else: warn.append('%s: %s; no Icons/SummonIcons/%s.png, the unit as the game draws it' % (
                 name, 'no icon' if not icon else 'the game draws the unit it summons, its icon is not its own (%s)' % icons.name(link), sid))
         came = sources.of(unlock, rid)
+        requires = also(unlock, rid, came)
         spawns, offers = spawn_categories(game, rid, sets_of, weight_of, units_of_set)
         page, tabs = spell_tabs(plain(kind_html), came, sources.tome_kind)
         if not page:
@@ -620,7 +658,7 @@ def build(game, T, site, icons, warn):
                      'units': units, 'spawns': spawns, 'offers': offers,
                      'sources': came, 'tier': tier_of(came),
                      'affinities': spell_affinities(came, f), 'dlc': dlc_of(game, rid), 'icon': icon, '_label': game.name(rid),
-                     **({'trade': trade} if trade else {}), **({'captain': captain} if captain else {})})
+                     **({'trade': trade} if trade else {}), **({'captain': captain} if captain else {}), **({'requires': requires} if requires else {})})
 
     # the same spell given by several tomes is one card; different texts under one id tell what they're for
     together = {}
@@ -667,12 +705,14 @@ def build(game, T, site, icons, warn):
             icon = icons.write(refs(f.get('Large Icon Link')), siege_dir, key_of(name))
         if not icon: warn.append('%s: no icon' % name)
         came = sources.of(need, rid)
+        requires = also(need, rid, came)
         if not need: tab = 'Generic'
         elif any(x['kind'] == 'Tome' for x in came): tab = 'Tomes'
         else: tab = 'Other'
         siege.append({'key': s['id'] if s else key_of(name), 'id': s['id'] if s else key_of(name), 'name': name, 'tab': tab, 'cost': worded(cost, name),
                       'damage': int(float(value(f.get('SiegeHealthDamage')) or 0)), 'description': description, 'sources': came, 'tier': tier_of(came),
-                      'affinities': sorted({a for x in came for a in x.get('affinities', [])}), 'dlc': dlc_of(game, rid), 'icon': icon})
+                      'affinities': sorted({a for x in came for a in x.get('affinities', [])}), 'dlc': dlc_of(game, rid), 'icon': icon,
+                      **({'requires': requires} if requires else {})})
     siege.sort(key=lambda e: plain(e['name']).lower())
     left_out.sort(key=lambda e: e['name'])
     return spells, siege, left_out
