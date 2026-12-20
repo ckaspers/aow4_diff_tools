@@ -377,7 +377,13 @@ class Sources:
         if cls == 'TStoryEventResource': return []
         if cls == 'TSectorBaseR': return [self.wonder(self.named(u, re.sub(r'\s*Structure$', '', name)))]
         if cls == 'TSectorThresholdColonyProperty': return [{'kind': 'Landmark', 'name': self.landmark.get(u) or re.sub(r' Landmark - .*$', '', name)}]
-        if cls == 'TStructureUpgradeR': return [{'kind': 'City Structure', 'name': self.named(u)}]
+        if cls == 'TStructureUpgradeR':
+            # a building the game switches off, by a property nothing gives (as citytree.py leaves it out of the City
+            # Tree): the Rooms of Recall, Recall Ruler's
+            f = fields(game.node(u))
+            if any(OUT_OF_REACH.search(n) for n in names(f.get('MustHaveStructureProperties')) + names(f.get('RequiredStructureProperties'))):
+                return []
+            return [{'kind': 'City Structure', 'name': self.named(u)}]
         if cls == 'TFactionPropertyGiver':
             culture = self.culture_of.get(u)
             return [{'kind': 'Culture', 'name': (self.named(culture) + ': ' if culture else '') + self.named(u)}]
