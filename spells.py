@@ -308,8 +308,10 @@ class Sources:
         # a small id can turn up in a resource's numbers: its decoded links say whether it really holds one. Not for the
         # others, as a script's links aren't decoded (a story event's AddProperty)
         self.users = {p: {u for u in us if int(p[8:], 16) >= 0x100 or p in {r for w, n, r in stale.refs(game.node(u))}} for p, us in holders(game, props).items()}
-        # a tome's skill lists its sub-skills, which give the properties, and names its tome
+        # a tome's skill lists its sub-skills, which give the properties, and names its tome; a skill of no tome names
+        # itself (the Magic Victory research's Age of Affinity and Bind Gold Ancient Wonder)
         self.tome_of_sub = collections.defaultdict(list)
+        self.skill_of_sub = {sub: rid for rid in game.of_class('TGridSkill') for m, sub in refs(fields(game.node(rid)).get('Sub Skills'))}
         for rid in game.of_class('TGridSkill'):
             f = fields(game.node(rid))
             for n, group in refs(f.get('Group Link')):
@@ -359,8 +361,10 @@ class Sources:
         game, cls, name = self.game, self.game.cls(u), self.game.name(u)
         if 'cheat' in name.lower(): return []
         if cls == 'TGridSubSkill':
-            return [self.tome(t) for t in self.tome_of_sub.get(u, [])] \
-                or ([{'kind': 'Magic Victory', 'name': 'Magic Victory research'}] if 'MagicVictory' in game.pack[u] else [])
+            if self.tome_of_sub.get(u): return [self.tome(t) for t in self.tome_of_sub[u]]
+            skill = self.skill_of_sub.get(u)
+            if 'MagicVictory' in game.pack[u] and skill: return [{'kind': 'Magic Victory', 'name': self.named(skill)}]
+            return []
         if cls == 'THeroSkill':
             if 'Secret Spell' in name: return [{'kind': 'Secret Spell', 'name': 'Secret Spell'}]
             return [{'kind': 'Hero Skill', 'name': self.named(u, re.sub(r'^HS |\s*- Hero Skill Normal$', '', name))}]
@@ -399,6 +403,18 @@ class Sources:
             held = [u for u in self.users.get(p, ()) if u != own]
             if held and all(self.switched_off(u) for u in held): return [self.named(u) for u in held]
         return []
+
+    def given_by_none(self, props, own):
+        """the first of a spell's properties, which it needs all of, that nothing gives: held by nothing but the spells and
+        projects needing it (2026-12-21, the maintainer: Bind Leviathan Landmark and Cosmic Wake are no player's, the
+        Leviathan Happening's, whose own script casts Cosmic Wake), whatever its name says (OUT_OF_REACH)"""
+        for n, p in props:
+            if not any(u != own and p not in self.needed_by(u) for u in self.users.get(p, ())): return n.strip()
+        return None
+
+    def needed_by(self, u):
+        f = fields(self.game.node(u))
+        return {i for k in ('Required Unlock Side Properties', 'Required Side Properties') for n, i in refs(f.get(k))}
 
     def wonder(self, name):
         w = self.wonders.get(name.strip().lower())
@@ -640,6 +656,10 @@ def build(game, T, site, icons, warn):
         if off:
             left_out.append({'name': name, 'why': 'Only %s give%s it, which the game switches off' % (' and '.join(off), '' if len(off) > 1 else 's')})
             continue
+        none = sources.given_by_none(unlock, rid)
+        if none:
+            left_out.append({'name': name, 'why': 'Nothing gives %s' % none})
+            continue
         cost, upkeep, op = spell_cost(rid)
         if s:
             kind_html = s['spellType']
@@ -716,6 +736,10 @@ def build(game, T, site, icons, warn):
         off = sources.only_switched_off(need, rid)
         if off:
             left_out.append({'name': name, 'why': 'Only %s give%s it, which the game switches off' % (' and '.join(off), '' if len(off) > 1 else 's')})
+            continue
+        none = sources.given_by_none(need, rid)
+        if none:
+            left_out.append({'name': name, 'why': 'Nothing gives %s' % none})
             continue
         cost = resources(f.get('Cost'))
         if s:
