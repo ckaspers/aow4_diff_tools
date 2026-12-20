@@ -30,6 +30,8 @@ dump leaves out, or a value it lost ("a -hex radius"), is filled here.
              Invasion's scripts: Toll of Seasons)
     sites    id, name, type, link, image, units: the wonders, landmarks and Oceanic happenings that give units, for a unit's page
     left_out name, why: spells the game has and no one can get, which the old pages listed
+    unit_classes  tag, name: the unit classes in the game's army order (Stack Order Priority, highest first), for the
+             Enchantments page's class buttons (unit_classes)
 
 A spell is unlocked by a player property (Required Unlock Side Properties); the resources that hold the property's id are
 where it comes from. Several spells sharing an id and a text are one card with all their sources (a Counter Stance for each
@@ -666,6 +668,19 @@ def build(game, T, site, icons, warn):
     return spells, siege, left_out
 
 
+def unit_classes(game, texts):
+    """the unit classes in the game's army order, as it sorts the units of an army (Stack Order Priority, highest first):
+    [{tag, name}], tag the icon tag its Screen Name starts with ("[unitShield/] Shield Unit"), the first of a tag (Shock
+    Unit and Shock Unit (Cavalry) share one). Not a class with no order or no icon tag (Tower, Civilian, Don't Spawn)"""
+    found = {}
+    for r in game.of_class('TUnitType'):
+        f = fields(game.node(r))
+        order = value(f.get('Stack Order Priority'))
+        m = re.match(r'\[(unit\w+)/\]\s*(.+)$', (texts.get(msgid(f.get('Screen Name'))) or '').strip())
+        if order and m and m.group(1) not in found: found[m.group(1)] = (int(order), m.group(2))
+    return [{'tag': tag, 'name': name} for tag, (order, name) in sorted(found.items(), key=lambda e: (-e[1][0], e[1][1]))]
+
+
 def unit_sites(site):
     """the wonders and landmarks that give units, for a unit's page, and Lava Prison's Primordials, its adventures' defenders,
     which are to be had nowhere else; and the Oceanic happenings whose choices unlock units (Mating Season's Seamare)"""
@@ -749,7 +764,8 @@ def main():
     out = os.path.join(site, 'Data', 'GEN', 'SpellBook.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
-                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'spells': spells, 'siege': siege, 'sites': unit_sites(site), 'left_out': left_out},
+                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'spells': spells, 'siege': siege, 'sites': unit_sites(site), 'left_out': left_out,
+                   'unit_classes': unit_classes(game, texts)},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
     print('%d spells, %d siege projects, %d left out -> %s' % (len(spells), len(siege), len(left_out), out))
