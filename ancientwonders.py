@@ -246,6 +246,31 @@ def text_of(T, rid, *field):
     return spell_links(alltexts.site_markup(t)).replace('\0', '<eventColor>').replace('\1', '</eventColor>')
 
 
+def adventure_categories(game):
+    return {value(fields(game.node(r)).get('CategoryName')): r for r in game.of_class('TAdventureCategory')}
+
+
+def site_events(game):
+    """the exploration sites' story events: {rid: its raw data, where a set's tag or another event's id is found}"""
+    return {e: str(game.node(e)) for e in game.of_class('TStoryEventResource')
+            if game.name(e).startswith(('Exploration Site Event', 'Ancient Wonder'))}
+
+
+def adventure_category(game, rid):
+    """the adventure category a wonder (TSectorBaseR) names, whose sets are its stories"""
+    entries = fields(game.node(rid)).get('Entries')
+    by_list = {value(fields(e).get('List')): fields(e) for e in (entries[1] if entries and entries[0] == 'l' else [])}
+    return value(by_list.get('UNITSPAWNER', {}).get('AdventureCategory'))
+
+
+def story_events(game, set_rid, events):
+    """an adventure set's events, the Exposition first: those checking its tag, then those naming them (the Aftermath)"""
+    tag_list = tags(fields(game.node(set_rid)).get('Tags'))
+    first = [e for e, s in events.items() if any(t in s for t in tag_list)]
+    first.sort(key=lambda e: 'Exposition' not in game.name(e))
+    return first + [x for x, s in events.items() if x not in first and any(e in s for e in first)]
+
+
 def unit_pools(game, texts):
     """a TUnitPoolCategory's pools by its name: [units] and [what else they draw from]"""
     by_pool = {e['pool']: e for e in spawnsets.build_pools(game, texts)}
@@ -308,10 +333,9 @@ class GameIcons:
 
 def build(game, T, site, texts):
     warn = []
-    cats = {value(fields(game.node(r)).get('CategoryName')): r for r in game.of_class('TAdventureCategory')}
+    cats = adventure_categories(game)
     pools, others = unit_pools(game, texts)
-    events = {e: str(game.node(e)) for e in game.of_class('TStoryEventResource')
-              if game.name(e).startswith(('Exploration Site Event', 'Ancient Wonder'))}
+    events = site_events(game)
 
     icons = GameIcons(game)
     def icon_of(rid, key):
@@ -468,7 +492,7 @@ def build(game, T, site, texts):
         if not tier or LEFT_OUT.search(game.name(rid)): continue
         entries = f['Entries'][1] if f.get('Entries') and f['Entries'][0] == 'l' else []
         by_list = {value(fields(e).get('List')): fields(e) for e in entries}
-        cat = value(by_list.get('UNITSPAWNER', {}).get('AdventureCategory'))
+        cat = adventure_category(game, rid)
         if cat not in cats: continue    # placed by one story realm's script
         # the wonder's Starting Upgrade: what it gives is written there
         up = next((i for n, i in alltexts.all_refs(game.node(rid)) if i in game.raw and game.cls(i) == 'TStructureUpgradeR'), None)

@@ -377,18 +377,27 @@ class Sources:
         if cls == 'TStoryEventResource': return []
         if cls == 'TSectorBaseR': return [self.wonder(self.named(u, re.sub(r'\s*Structure$', '', name)))]
         if cls == 'TSectorThresholdColonyProperty': return [{'kind': 'Landmark', 'name': self.landmark.get(u) or re.sub(r' Landmark - .*$', '', name)}]
-        if cls == 'TStructureUpgradeR':
-            # a building the game switches off, by a property nothing gives (as citytree.py leaves it out of the City
-            # Tree): the Rooms of Recall, Recall Ruler's
-            f = fields(game.node(u))
-            if any(OUT_OF_REACH.search(n) for n in names(f.get('MustHaveStructureProperties')) + names(f.get('RequiredStructureProperties'))):
-                return []
-            return [{'kind': 'City Structure', 'name': self.named(u)}]
+        if cls == 'TStructureUpgradeR': return [] if self.switched_off(u) else [{'kind': 'City Structure', 'name': self.named(u)}]
         if cls == 'TFactionPropertyGiver':
             culture = self.culture_of.get(u)
             return [{'kind': 'Culture', 'name': (self.named(culture) + ': ' if culture else '') + self.named(u)}]
         if cls == 'TRaceTrait': return [{'kind': 'Trait', 'name': self.named(u, name.split(' - ')[0])}]
         if cls == 'TLordTypeTemplate': return [{'kind': 'Ruler', 'name': self.ruler.get(u) or name.replace('Lord Type Template - ', '').replace(' - ', ': ')}]
+        return []
+
+    def switched_off(self, u):
+        """a building the game switches off, by a property nothing gives in its MustHave or Required Structure Properties,
+        as citytree.py leaves it out of the City Tree: the Rooms of Recall (Wizard Tower - Unreachable Player Property)"""
+        if self.game.cls(u) != 'TStructureUpgradeR': return False
+        f = fields(self.game.node(u))
+        return any(OUT_OF_REACH.search(n) for n in names(f.get('MustHaveStructureProperties')) + names(f.get('RequiredStructureProperties')))
+
+    def only_switched_off(self, props, own):
+        """the switched-off buildings that alone hold one of a spell's properties, which it needs all of: no one can get it
+        (the maintainer, 2026-12-21: Evolved switches the Rooms of Recall off, so Recall Ruler is vanilla's only)"""
+        for n, p in props:
+            held = [u for u in self.users.get(p, ()) if u != own]
+            if held and all(self.switched_off(u) for u in held): return [self.named(u) for u in held]
         return []
 
     def wonder(self, name):
@@ -627,6 +636,10 @@ def build(game, T, site, icons, warn):
         if not s and STORY.search(game.pack[rid]):
             left_out.append({'name': name, 'why': 'A story realm\'s'})
             continue
+        off = sources.only_switched_off(unlock, rid)
+        if off:
+            left_out.append({'name': name, 'why': 'Only %s give%s it, which the game switches off' % (' and '.join(off), '' if len(off) > 1 else 's')})
+            continue
         cost, upkeep, op = spell_cost(rid)
         if s:
             kind_html = s['spellType']
@@ -699,6 +712,10 @@ def build(game, T, site, icons, warn):
         need = refs(f.get('Required Side Properties'))
         if any(OUT_OF_REACH.search(n) for n, i in need):
             left_out.append({'name': name, 'why': 'Nothing gives %s' % need[0][0].strip()})
+            continue
+        off = sources.only_switched_off(need, rid)
+        if off:
+            left_out.append({'name': name, 'why': 'Only %s give%s it, which the game switches off' % (' and '.join(off), '' if len(off) > 1 else 's')})
             continue
         cost = resources(f.get('Cost'))
         if s:

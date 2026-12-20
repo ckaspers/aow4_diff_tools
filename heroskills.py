@@ -25,7 +25,7 @@ nameless ones. The ids are found in the resources' raw data, as a script's links
 import argparse, collections, datetime, json, os, re, sys
 
 import aow4diff, alltexts, tooltips
-from ancientwonders import text_of
+from ancientwonders import text_of, adventure_categories, adventure_category, site_events, story_events
 from citytree import Game, fields, msgid, hexid, refs, value
 from spells import holders, unit_has, GENERAL_TRAIT_TEXT
 
@@ -57,6 +57,18 @@ class Named:
             if m:
                 story = m.group(2).strip().lower()
                 self.site_wonders[m.group(1).strip().lower()] |= {w for t, w in stories if t == story or t.startswith(story + ' ')}
+        # a story event -> the wonders telling it, as the game ties them: a wonder's adventure category's sets, each
+        # set's events (Cinren's Arcanum Adventure is one of the Shrouded Arcanum's, which no file name says); a site's
+        # event that no wonder's sets hold (Archon Observatory, Castle Ruins, Tower) goes by its name above
+        cats, events = adventure_categories(game), site_events(game)
+        self.event_wonders = collections.defaultdict(set)
+        for rid in game.of_class('TSectorBaseR'):
+            name = self.wonders.get(alltexts.plain_name(text_of(T, rid, 'Screen Name')).lower())
+            cat = cats.get(adventure_category(game, rid))
+            if not name or not cat: continue
+            for n, s in refs(fields(game.node(cat)).get('Sets')):
+                if s in game.raw:
+                    for e in story_events(game, s, events): self.event_wonders[e].add(name)
 
     def wonder(self, site):
         """the wonder an exploration site's events are of: by its name, else by its stories' titles"""
@@ -90,10 +102,9 @@ class Named:
             return {'kind': 'Ruler Background', 'name': self.text(rid) or name.split(' - ')[0].strip()}
         if cls == 'TStoryEventResource':
             if self.story_realm(rid): return None
+            if self.event_wonders.get(rid): return {'kind': 'Ancient Wonder', 'name': ' or '.join(sorted(self.event_wonders[rid]))}
             m = re.match(r'Exploration Site Event - T\d - \s*(.+?):', name)
             if m: return {'kind': 'Ancient Wonder', 'name': self.wonder(m.group(1))}
-            m = re.match(r'Exploration Site Event - T\d - \s*(.+?)\'s Arcanum Adventure', name)
-            if m: return {'kind': 'Ancient Wonder', 'name': m.group(1).strip() + "'s Arcanum"}
             m = re.match(r'Minor Happening \((Cosmic|Oceanic)\) - (.+?) - ', name)
             if m: return {'kind': m.group(1) + ' Happening', 'name': m.group(2).strip()}
             m = re.match(r'(Primal Subculture Quest)', name)
