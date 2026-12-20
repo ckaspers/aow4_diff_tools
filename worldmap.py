@@ -16,13 +16,16 @@ Pictures aren't in the game's readable icon libraries: the site's own are found 
                   them), enchantments {name, description, icon}, units (ids in Units.json), picture, icon
     happenings    key, name, group (Minor, Major, Intrigue, Special, Oceanic), category (an Oceanic one's Minor or Major), dlc,
                   sub, description, duration (turns, None when play decides), warning (turns of foreshadowing), image, icon,
-                  story {text, options}; an Oceanic one's events [{label, text, options [{text, costs, rewards, units}]}]
-                  and units (all its options let cities draft)
+                  story {text, options}; its events [{label, text, options [{text, costs, rewards, units, spells}]}]
+                  and units (all its options let cities draft). An option's spells are the ids (Spells.json's, else the
+                  name's key, as spells.py) of the spells it gives all the unlock properties of (Rays of Winter's Call
+                  Arctic Blizzards, Light of the Depths' Glittering Waters); a variable the event's script names is
+                  in its texts as the game fills it (Rays of Winter's EventEnchantment, "Arctic Blizzards")
 """
 import argparse, datetime, json, os, re, struct, sys
 
-import aow4diff, alltexts, bc7, clbicons, tmlicons, tooltips
-from ancientwonders import Effects, GameIcons, Story, WORDS, bare, text_of as aw_text, unit_pools
+import aow4diff, alltexts, bc7, clbicons, script, tmlicons, tooltips
+from ancientwonders import Effects, GameIcons, Story, WORDS, bare, text_of as aw_text, tree, unit_pools
 from citytree import Game, fields, refs, names, value, tags, msgid, hexid, units_needing
 
 # a structure placed only by a story realm, a tome or a happening repeats the normal one under its name
@@ -218,9 +221,43 @@ def story_events(game, rid, rows, follow=False):
     return evs
 
 
-def happening_events(game, T, rid, rows, needed_by, warn, follow=False):
-    """a happening's story: its events (story_events), each with its options' costs, rewards and the units the properties
-    it adds let cities draft (Mating Season's Feed the Spawning Shoals: Nimu, Seamare...)"""
+def spell_unlocks(game, T, site):
+    """each spell's unlock properties, all of which it needs, and its id: Spells.json's, else its name's key (as spells.py)"""
+    from spells import SPELL_CLASSES
+    dump = {hexid(s['resid']): s['id'] for s in json.load(open(os.path.join(site, 'Data', 'EN', 'Spells.json'), encoding='utf-8-sig'))}
+    out = []
+    for c in SPELL_CLASSES:
+        for r in game.of_class(c):
+            need = {i for n, i in refs(fields(game.node(r)).get('Required Unlock Side Properties'))}
+            if need: out.append((need, dump.get(r) or key_of(alltexts.plain_name(aw_text(T, r, 'Screen Name')))))
+    return out
+
+
+def event_words(game, T, ev):
+    """what an event's script puts in its variables, as the game fills them in its texts: a Create statement's text (Rays
+    of Winter's EventEnchantment, "Arctic Blizzards") or a resource's name, as an Ancient Wonder's story ("made"). Not a
+    resource with none: Invading Sylviculture's EventEnchantment is a world effect, which has none"""
+    out = {}
+    for n in tree(fields(game.node(ev)).get('Script')):
+        if n[0] != 'o' or n[1] != 'TTriggerData' or script.names(n)[2] != 'Create': continue
+        var, thing = None, None
+        for x in tree(n):
+            if x[0] != 'o': continue
+            fx = fields(x)
+            if x[1] == 'TTriggerDataVariableNamePreset': var = var or value(fx.get('Count'))
+            elif x[1] == 'TTriggerDataLocalizedStringLink' and not thing:
+                thing = alltexts.plain_name(T.T.get(msgid(fx.get('StringLink')) or '', ''))
+            elif fx.get('ResourceLink') is not None and fx['ResourceLink'][0] == 'o' and not thing:
+                i = value(fields(fx['ResourceLink']).get('ID'))
+                if i in game.raw: thing = alltexts.plain_name(aw_text(T, i, 'Screen Name'))
+        if var and thing: out.setdefault(var, thing)
+    return out
+
+
+def happening_events(game, T, rid, rows, needed_by, unlocks, warn, follow=False):
+    """a happening's story: its events (story_events), each with its options' costs, rewards, the units the properties
+    it adds let cities draft (Mating Season's Feed the Spawning Shoals: Nimu, Seamare...) and the spells they unlock
+    (spell_unlocks)"""
     evs = story_events(game, rid, rows, follow)
     out, all_units = [], []
     for ev in evs:
@@ -228,7 +265,9 @@ def happening_events(game, T, rid, rows, needed_by, warn, follow=False):
         if not label:
             warn.append('%s: an event with no label' % game.name(ev))
             continue
-        S = Story(T, 'this realm', {})
+        # what the event's script names is what the game shows, as a story's fixed units: not marked, nor its plural
+        words = event_words(game, T, ev)
+        S = Story(T, 'this realm', words, [*words.values(), *map(alltexts.plural, words.values())])
         f = fields(game.node(ev))
         text = [t for t in (S.text(f[k]) for k in ('Text [Body Header]', 'Text [Body Lore]', 'Text [Body Footer]') if f.get(k)) if t]
         buttons = fields(f.get('Buttons')).get('List') if f.get('Buttons') else None
@@ -239,7 +278,9 @@ def happening_events(game, T, rid, rows, needed_by, warn, follow=False):
             E.block(fields(bf.get('Script')).get('Actions'))
             units = list(dict.fromkeys(u['id'] for i in E.adds for u in sorted(needed_by.get(i, []), key=lambda u: int(u['tier']))))
             all_units += units
-            options.append({'text': UNIT_WORD.sub(r'\1\2', S.text(bf['Text Button'])), 'costs': E.costs, 'rewards': E.rewards, 'units': units})
+            spells = list(dict.fromkeys(sid for need, sid in unlocks if need <= set(E.adds)))
+            options.append({'text': UNIT_WORD.sub(r'\1\2', S.text(bf['Text Button'])), 'costs': E.costs, 'rewards': E.rewards, 'units': units,
+                            'spells': spells})
         if text or options: out.append({'label': label, 'text': [UNIT_WORD.sub(r'\1\2', t) for t in text], 'options': options})
     return out, list(dict.fromkeys(all_units))
 
@@ -303,6 +344,7 @@ def happenings(game, T, icons, pictures, site, warn):
     image_named = {key_of(re.sub(r'\(.*\)', '', e['name'])): e['image'] for e in old}
     folder = os.path.join(site, 'Icons', 'CosmicHappenings')
     needed_by = units_needing(game, site)
+    unlocks = spell_unlocks(game, T, site)
     got = {}
     for rid in game.of_class('TScriptedWorldCrisisResource'):
         group, category = happening_group(game, rid)
@@ -339,7 +381,7 @@ def happenings(game, T, icons, pictures, site, warn):
                               'options': [worded(S.text(fields(b)['Text Button'])) for b in (buttons[1] if buttons and buttons[0] == 'l' else [])]}
         # its events, each with its choices; an intrigue's are its opening event (above) and one random war event over and over
         if group != 'Intrigue':
-            e['events'], e['units'] = happening_events(game, T, rid, rows, needed_by, warn, follow=group == 'Oceanic')
+            e['events'], e['units'] = happening_events(game, T, rid, rows, needed_by, unlocks, warn, follow=group == 'Oceanic')
         # its picture: the one its events show (or one the game has unlinked), else upstream's (Toll of Seasons); the
         # intrigues and the Visions of Ruin's ages have none in the game, their events show where they happen
         story_tags = [t for r in rows for n, i in refs(r.get('Story Events')) if i in game.raw for t in tags(fields(game.node(i)).get('Story tags'))]
