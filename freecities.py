@@ -23,17 +23,30 @@ none where it has none. Affinity: the affinity a Pirate Dwelling's set gives (it
 affinity's name less " Affinity"), as each personality has two sets of the same name; their ids end with it.
 
 Mandatory: each of the set's Mandatory entries, the upgrades of its Pick One by their kind (the game picks one). Its
-affinity points, a Pirate Dwelling's captain, relations, trade options, unit pool and alignment are left out.
+affinity points, a Pirate Dwelling's captain, relations, unit pool and alignment are left out; its trade options are its
+trades.
 Upgrades: the set's Upgrades by kind. A THouseUpgrade's kind is its first field: a unit (TBaseUnitR), a combat spell
 (TCombatSpecialOperationR), a unit enchantment (TSustainedSpecialOperationR, or a TUnitUpgrade: the spell that gives
 it), a transformation (TRaceTransformationSpecialOperationR), a structure (TStructureUpgradeR) or a hero class
 (THeroMainType, its Screen Name). One the site doesn't have, or that names nothing, is reported.
+
+Trades, a dwelling's House Trades (`Trades`): [{"bond": the Minimum Diplomatic State's Hyperlink text, none for the
+Umbral Dwelling's, "offers": [...]}] in the bonds' order (their Next Diplomatic State chain), each bond's offers in the
+game's. They are what the dwelling's house (THouseR) offers, its House Trade Settings' Required and Optional trade options,
+and what the set adds, a trade option its Mandatory upgrade holds (a Pirate Dwelling personality's seven). The house is
+the one a map structure definition (TRMGStructureDefinition) names with a city core whose tag the set's City Tag Filter
+names (Crystal, Pirate), else whose Screen Name the set has (Umbral). An offer is {"tome", "skill"} (a TGridSkill by its
+Group Link, Tomes.json's tome, and its name), {"spell"} (a skill outside a tome, by the site's spell its sub-skills
+unlock: a Pirate Dwelling's captain), {"random": {"affinity", "skills": [[tome, name]]}} (a random skill, the skills its
+filter and tier range let in), {"item"} (HeroItems.json's id), {"artifact"} (Relics.json's id by text id) or {"unit"},
+with "cost" ([[amount, icon]], the icon the resource's Hyperlink text shows: [influence/] Imperium) and "once" (Buy
+Once). Free cities have no trades: Free City - Random House's are empty.
 """
 import argparse, json, os, re, sys
 
 import aow4diff, tooltips
 from citytree import Game, fields, refs, value, hexid, tags, msgid
-from spells import holders
+from spells import holders, resources as spells_resources, OUT_OF_REACH
 from worldmap import dlc_of
 
 # a THouseUpgrade's kind (its field_1, none for a transformation) -> the field holding its resource, the site's key
@@ -153,8 +166,173 @@ def city_tiers(game):
     return {n: sorted(t) for n, t in out.items()}
 
 
+TRADE_OPTIONS = ('THouseTradeSkillOptionR', 'THouseTradeHeroEquipmentOptionR', 'THouseTradeInstantTokenOptionR',
+                 'THouseTradeUnitOptionR')
+
+
+def link_text(game, texts, rid, field):
+    """the text of a resource's text link, a custom link's Localized String's"""
+    node = fields(game.node(rid)).get(field)
+    if node and not msgid(node): node = fields(node).get('Localized String')
+    return texts.get(msgid(node) or '', '') if node else ''
+
+
+class Trades:
+    """a dwelling's House Trades: what its house (THouseR) offers, through its House Trade Settings' Required and Optional
+    trade options, and what the set adds (a Pirate Dwelling personality's, its Mandatory upgrade holding trade options)"""
+
+    def __init__(self, game, site, texts, warn):
+        import alltexts
+        from alltexts import all_refs
+        self.game, self.texts, self.warn, self.markup, self.all_refs = game, texts, warn, alltexts.site_markup, all_refs
+        # a set's house: a map structure definition names a city core and a house; the set's City Tag Filter names the
+        # core's tag (the Crystal and Pirate Dwellings'), else the set has the core's Screen Name (the Umbral Dwelling's)
+        self.cores = []
+        for r in game.of_class('TRMGStructureDefinition'):
+            linked = [(game.cls(i), i) for n, i in all_refs(game.node(r)) if i in game.raw]
+            city = next((i for c, i in linked if c == 'TCityR'), None)
+            house = next((i for c, i in linked if c == 'THouseR'), None)
+            if city and house and refs(fields(game.node(house)).get('House Trade Settings')):
+                f = fields(game.node(city))
+                self.cores.append((set(tags(f.get('Tags'))), msgid(f.get('Screen Name')), house))
+        # a bond's place: how many states lead to it (War, Truce, Salt Bond...)
+        prev = {}
+        for s in game.of_class('THouseDiplomaticStateDefinition'):
+            for n, i in refs(fields(game.node(s)).get('Next Diplomatic State')): prev[i] = s
+        def rank(s, seen=()):
+            return 0 if s not in prev or s in seen else 1 + rank(prev[s], seen + (s,))
+        self.rank = rank
+        read_json = lambda *p: json.load(open(os.path.join(site, 'Data', *p), encoding='utf-8-sig'))
+        self.tomes = {hexid(t['resid']): t for t in read_json('EN', 'Tomes.json')}
+        self.items = {hexid(e['resid']): e['id'] for e in read_json('EN', 'HeroItems.json')}
+        self.units = {hexid(e['resid']): e['id'] for e in read_json('EN', 'Units.json')}
+        self.spells = {hexid(e['resid']): e['id'] for e in read_json('EN', 'Spells.json')}
+        self.relics = {r['extraLookup']: r['id'] for r in read_json('GEN', 'Relics.json') if r.get('extraLookup')}
+        # every skill a random trade can draw: its tier, requisites and tome
+        self.skills = []
+        for g in game.of_class('TGridSkill'):
+            f = fields(game.node(g))
+            group = refs(f.get('Group Link'))
+            self.skills.append((g, int(value(f.get('Tier')) or 0), {i for n, i in refs(f.get('Requisite List'))},
+                                self.tomes.get(group[0][1]) if group else None))
+        # a spell by the properties that unlock it: a skill outside a tome (a Pirate Dwelling's captain)
+        self.unlocking = {}
+        for rid in self.spells:
+            if rid in game.raw:
+                for n, p in refs(fields(game.node(rid)).get('Required Unlock Side Properties')): self.unlocking.setdefault(p, []).append(rid)
+
+    def house(self, set_rid):
+        f = fields(self.game.node(set_rid))
+        wanted = set(re.findall(r"Contains '([^']+)'", str(f.get('City Tag Filter'))))
+        name = msgid(f.get('Screen Name'))
+        found = [h for t, n, h in self.cores if wanted & t] or [h for t, n, h in self.cores if not wanted and n == name]
+        return found[0] if len(set(found)) == 1 else None
+
+    def __call__(self, set_rid, kind):
+        """[{bond, offers}] in the bonds' order, each bond's offers in the game's; [] for a set with no house"""
+        game, f = self.game, fields(self.game.node(set_rid))
+        house = self.house(set_rid) if kind == 'dwelling' else None
+        if not house:
+            if kind == 'dwelling': self.warn.append('%s: no house with trades is its' % game.name(set_rid))
+            return []
+        settings = fields(game.node(refs(fields(game.node(house)).get('House Trade Settings'))[0][1]))
+        options = [i for n, i in refs(settings.get('Trade Options - Required'))]
+        optional = [i for n, i in refs(settings.get('Trade Options - Optional'))]
+        most = int(value(settings.get('Max Optional Items')) or 0)
+        if len(optional) > most:
+            self.warn.append('%s: %d of its %d optional trades are offered, which the site does not say' % (game.name(house), most, len(optional)))
+        options += optional
+        entries = fields(f['Mandatory']).get('Entries') if f.get('Mandatory') else None
+        for entry in items(entries):
+            picks = [i for n, i in refs(fields(entry).get('Pick One')) if i in game.raw]
+            held = [[i for n, i in self.all_refs(game.node(p)) if i in game.raw and game.cls(i) in TRADE_OPTIONS] for p in picks]
+            if sum(bool(h) for h in held) > 1: self.warn.append('%s: the game picks one of several trade upgrades' % game.name(set_rid))
+            options += [i for h in held for i in h]
+        for n, u in refs(f.get('Upgrades')):
+            if u in game.raw and any(game.cls(i) in TRADE_OPTIONS for m, i in self.all_refs(game.node(u)) if i in game.raw):
+                self.warn.append('%s: its upgrade %s holds trades, which are left out' % (game.name(set_rid), n))
+        groups = {}
+        for o in dict.fromkeys(options):
+            state = refs(fields(game.node(o)).get('Minimum Diplomatic State Requirement'))
+            state = state[0][1] if state and state[0][1] in game.raw else None
+            offer = self.offer(o)
+            if offer: groups.setdefault(state, []).append(offer)
+        out = []
+        for state in sorted(groups, key=lambda s: self.rank(s) if s else -1):
+            out.append({'bond': self.markup(link_text(game, self.texts, state, 'Hyperlink')) if state else None, 'offers': groups[state]})
+        return out
+
+    def offer(self, o):
+        game, f = self.game, fields(self.game.node(o))
+        cls, e = game.cls(o), {}
+        target = lambda field: next((i for n, i in refs(f.get(field)) if i in game.raw), None)
+        if cls == 'THouseTradeSkillOptionR':
+            grid = target('Unlocked Grid Skill')
+            e.update(self.skill(o, grid) if grid else self.random(o, f))
+        elif cls == 'THouseTradeHeroEquipmentOptionR':
+            e['item'] = self.items.get(target('Equipment Resource Link'))
+        elif cls == 'THouseTradeInstantTokenOptionR':
+            token = msgid(fields(game.node(target('Token Definition'))).get('Screen Name')) if target('Token Definition') else ''
+            e['artifact'] = self.relics.get(re.sub(r'@NAME$', '', token or ''))
+        elif cls == 'THouseTradeUnitOptionR':
+            e['unit'] = self.units.get(target('Unit'))
+        if not e: return None    # skill and random have said why
+        if not all(e.values()):
+            self.warn.append('%s: the site lacks what it gives' % game.name(o))
+            return None
+        e['cost'] = []
+        for resource, amount in spells_resources(f.get('Trade Cost')):
+            icon = re.search(r'\[(\w+)/\]', link_text(game, self.texts, resource, 'Hyperlink')) if resource in game.raw else None
+            if not icon: self.warn.append('%s: its cost in %s has no icon' % (game.name(o), game.name(resource) if resource in game.raw else resource))
+            e['cost'].append([amount, icon.group(1) if icon else 'gold'])
+        if value(f.get('Buy Once')) == 'true': e['once'] = True
+        return e
+
+    def skill(self, o, grid):
+        """a tome's skill by its tome and name (Tomes.json), else the site's spells its sub-skills unlock"""
+        gf = fields(self.game.node(grid))
+        group = refs(gf.get('Group Link'))
+        tome = self.tomes.get(group[0][1]) if group else None
+        name = self.markup(self.texts.get(msgid(gf.get('Screen Name')) or '', ''))
+        if tome:
+            if any(s['name'] == name for s in tome['skills']): return {'tome': tome['id'], 'skill': name}
+            self.warn.append('%s: %s has no skill %s' % (self.game.name(o), tome['name'], name))
+            return {}
+        props = {i for n, s in refs(gf.get('Sub Skills')) if s in self.game.raw
+                 for m, i in refs(fields(self.game.node(s)).get('Side Properties'))}
+        found = sorted({self.spells[r] for p in props for r in self.unlocking.get(p, ())})
+        if len(found) != 1: self.warn.append('%s: its skill %s unlocks %s' % (self.game.name(o), name, found or 'no spell'))
+        return {'spell': found[0]} if found else {}
+
+    def random(self, o, f):
+        """a random skill of those the filter lets in (Required and Forbidden requisites: the set's affinity, no unit,
+        structure or world summon, no other affinity) with a Tier in the range: the skills it can be, each by tome and
+        name, and the affinity the filter requires (its Research Affinity requisite's name). A skill its tome doesn't list
+        is none: (Unused) Skill 2 - Raise Zombies, whose Group Link is the Tome of Souls. The range is the skills' Tier, not
+        their tomes': Tier 1-2 is Tier I tomes' skills and some of Tier II and of the Pacts (the Eldritch Pact's, Oathsworn
+        Righteousness'). A skill is in the pool of the affinity it requires, its tome's or not: the game's own slip,
+        Nature's Wrath's Frenzying Focus requires Astral, so the Astral pirates' Life Bond trade can give it"""
+        flt = fields(f.get('Random Grid Skill Filter'))
+        need, forbid, must = ({i for n, i in refs(flt.get(k))} for k in ('field_3', 'field_4', 'field_5'))
+        if must: self.warn.append('%s: a random skill with Must Have requisites, which are left out' % self.game.name(o))
+        tier = fields(f.get('Random Grid Skill Tier'))
+        low, high = int(value(tier.get('Min')) or 0), int(value(tier.get('Max')) or 0)
+        pool = []
+        for g, t, reqs, tome in self.skills:
+            if low <= t <= high and need <= reqs and not forbid & reqs:
+                name = self.markup(self.texts.get(msgid(fields(self.game.node(g)).get('Screen Name')) or '', ''))
+                if tome and any(s['name'] == name for s in tome['skills']): pool.append([tome['id'], name])
+                elif not OUT_OF_REACH.search(self.game.name(g)):
+                    self.warn.append('%s: the site lacks %s, which it can give' % (self.game.name(o), name or self.game.name(g)))
+        if not pool: return {}
+        affinity = [m.group(1) for m in (re.match(r'Research Affinity: (\w+)$', n) for n, i in refs(flt.get('field_3'))) if m]
+        if len(affinity) != 1: self.warn.append('%s: a random skill of %s' % (self.game.name(o), affinity or 'no affinity'))
+        return {'random': {'affinity': affinity[0], 'skills': pool} if len(affinity) == 1 else {'skills': pool}}
+
+
 def build(game, site, texts):
     resolve = Resolver(game, site)
+    trades = Trades(game, site, texts, resolve.warn)
     tiers = city_tiers(game)
     out = []
     for rid in game.of_class('THouseUpgradeSetSettings'):
@@ -185,6 +363,8 @@ def build(game, site, texts):
             if got: mandatory.append(by_kind(got)[0] if len(by_kind(got)) == 1 else dict(kv for d in by_kind(got) for kv in d.items()))
         e['mandatory'] = mandatory
         e['upgrades'] = by_kind([r for r in (resolve(i) for n, i in refs(f.get('Upgrades'))) if r])
+        found = trades(rid, kind)
+        if found: e['trades'] = found
         out.append(e)
     # a name two sets share (a Pirate Dwelling personality's two affinities): the id says the affinity
     shared = {i for i in (e['id'] for e in out) if sum(x['id'] == i for x in out) > 1}
