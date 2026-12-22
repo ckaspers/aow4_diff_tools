@@ -369,6 +369,10 @@ def build(game, site):
 
 # what the data doesn't tell, from the maintainer: units no player can get, though a structure still unlocks them
 UNUSED_UNITS = {'ram_warship': 'Not in use (the Shipyard unlocks it)', 'ballista_warship': 'Not in use (the Grand Wharf unlocks it)'}
+# structures no player can get, by the dump's id, though the data can't tell it (2026-12-23, the maintainer: "leave Magic Ruins
+# out of Search"): Magic Ruins is what pillaging a Magic Victory structure leaves, which no player can build, but its operation
+# (Operation: Pillage Magic Victory Structure) says what it pillages in a script
+UNOBTAINABLE = {'magic_ruins': 'Left by pillaging a Magic Victory structure, which no player can build'}
 
 
 def units_needing(game, site):
@@ -434,7 +438,9 @@ def unobtainable(game, site):
       so one on none is no longer built (Woodworker, Forester's Guild, the Outpost Teleporter, whose operation builds the
       Teleporter improvement; the Magic Victory structures, its Seeds, Roots and Hearts, 2026-12-23 the maintainer:
       "Seeds/Roots/Hearts are all old mechanics", a Magic Victory now being won by binding Gold Ancient Wonders and casting
-      an Age spell). Magic Ruins, what pillaging one leaves, stays: its operation says what it pillages in a script
+      an Age spell)
+    - one of UNOBTAINABLE, the maintainer's, which the data can't tell: Magic Ruins, what pillaging a Magic Victory structure
+      leaves, as its operation says what it pillages in a script
     The ids are found in the resources' raw data (spells.holders), as a script's links aren't decoded."""
     from spells import holders, OUT_OF_REACH
     dump = json.load(open(os.path.join(site, 'Data', 'EN', 'StructureUpgrades.json'), encoding='utf-8-sig'))
@@ -451,6 +457,8 @@ def unobtainable(game, site):
         else:
             if not held.get(rid):
                 out[str(e['resid'])] = 'Nothing builds it'
+    for e in dump:
+        if e['id'] in UNOBTAINABLE: out[str(e['resid'])] = UNOBTAINABLE[e['id']]
     return dict(sorted(out.items(), key=lambda x: int(x[0])))
 
 

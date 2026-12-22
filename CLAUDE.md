@@ -44,8 +44,8 @@ committed copy, so a rebuilt schema reaches it only once it is committed and pus
 ## Hand-kept lists
 
 What the website shows comes from the game with the mod (these tools, or the dump), not from lists kept by hand. The
-only hand-kept lists are the maintainer's overrides: `UNUSED_UNITS` (citytree.py), `NOT_SPELLS` (spells.py) and
-`SITE_LINKS` (alltexts.py). Any other is to be replaced by game data; ask the maintainer before removing one.
+only hand-kept lists are the maintainer's overrides: `UNUSED_UNITS` and `UNOBTAINABLE` (citytree.py), `NOT_SPELLS`
+(spells.py) and `SITE_LINKS` (alltexts.py). Any other is to be replaced by game data; ask the maintainer before removing one.
 
 ## File formats
 
@@ -174,9 +174,10 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   operation's Upgrade Link is Teleporter - Improvement), the Feudal Keep and Nomad Commune, and the 18 Magic Victory
   structures, its Seeds, Roots and Hearts (2026-12-23, the maintainer: "Seeds/Roots/Hearts are all old mechanics"; a Magic
   Victory is now won by binding Gold Ancient Wonders and casting an Age spell; until then they counted as placed by their
-  Requisites, Doomsday Structure Requisite, which only story events and scripts name). Magic Ruins stays: the operation
-  that leaves it (Operation: Pillage Magic Victory Structure) says what it pillages in a script. 39 with the mod, 37
-  without (the Rooms of Recall); none is on the City Tree. `spells` is imported in the function, as it imports `citytree`.
+  Requisites, Doomsday Structure Requisite, which only story events and scripts name); and those of `UNOBTAINABLE`, the
+  maintainer's, by the dump's id, for what the data can't tell: Magic Ruins (2026-12-23, "leave Magic Ruins out of
+  Search"), as the operation that leaves it (Operation: Pillage Magic Victory Structure) says what it pillages in a
+  script. 40 with the mod, 38 without (the Rooms of Recall); none is on the City Tree. `spells` is imported in the function, as it imports `citytree`.
   `improvements` (2026-12-23, the maintainer: "add Beacon of Unity and the Monuments") is the Province Improvements page's
   tabs: `kinds`, the game's kinds of province improvement (the `TStructureSpecializationProperty` in their Structure
   Properties: Farm, Forester, Quarry, Mines, Conduit, Research Post, Teleporter, Victory Structure, Monument, by id, the
