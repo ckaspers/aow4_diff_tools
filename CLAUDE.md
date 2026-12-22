@@ -163,6 +163,20 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   side. Viewer: `compare_template.html` (its own page, not `template.html`).
 - `citytree.py` standalone: city tree links for the website (`Game` = game + mod packs +
   overrides, `build` → roots, cultures, structures; `structure_extras`, `trait_units`, `skill_units`, `unobtainable`, `improvements` → StructurePredictions.json).
+  `build` reads from the game what it told by names until 2026-12-23 (the maintainer: "Let's move on to the City Tree"; the
+  output's buildings, sections, rows and variants unchanged): a throne building is in the `affinity` row when it needs an
+  Affinity (`RequiredHeroAttributeDefinitionLink`, a `THeroAttributeDefinition` whose Requisites hold Affinity Requisite;
+  Alignment and Renown are of that class too; was the `AFFINITY` names Focus Crystal, Bolstering Matrix, Amplifier Lens);
+  `variant` vampire is a ruler type's own (`ruler_own`: what a `THeroMainType`'s StructureUpgradeReplacementList puts in
+  place of another, the Elder Vampire's and Vampire Hybrid's Vampire Castle, and what a property a `TLordTypeTemplate`'s
+  Side Properties hold unlocks, Vampire Castle - Side Unlock: Desecration Chambers, Laboratory), which makes it a throne
+  building and keeps it off the City Core check; wizard is what those lists replace (`swapped`; were the names and the
+  ThronesOfBlood pack). A sub-culture's buildings are those unlocked by its giver's Unlock Property (`sub_of_prop`: a
+  `TFactionPropertyGiver` of Type SubCulture; was a regex on the giver's name and EN.MO's sub-culture texts), its parent
+  and order `unitextras.subculture_givers` (the culture's Unlock Settings' Sub Cultures, highest Display Order first;
+  imported in `build`, as `unitextras` imports `citytree`), a culture's `icon` its giver's Icon, which `main` writes to
+  the site's `Icons/UnitIcons/<id>.png` with `ancientwonders.GameIcons` (was `ICON_ALIAS` and `Icons/Text/<key>.png`).
+  A key is the giver's telemetry name (`primal_crocodile`, `oathsworn_wisdom`), its name when that is at its default.
   Imports the modules above, changes none. `unobtainable` (2026-12-21, the maintainer: "All unobtainable structures should be
   excluded", for the site's Search) is {resid: why} of the dump's structures no player can get: one needing a property
   nothing gives in its MustHave, Required or Required Side Properties (named so, `spells.OUT_OF_REACH`: Wizard Tower -

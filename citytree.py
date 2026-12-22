@@ -16,11 +16,13 @@ The output holds links and keys only; names, icons, costs and descriptions stay 
 looked up by resid (the resource id in decimal; the dump's "id" is not unique):
 
     roots       Town Hall I and Throne: the two things a city starts with. name = text id in all.json
-    cultures    key (as in Icons/Text/<key>.png), name (text id), parent culture key for a sub-culture
+    cultures    key (its giver's telemetry name), name (text id), parent culture key for a sub-culture, icon (the giver's
+                Icon: Icons/UnitIcons/<icon>.png); a culture, then its sub-cultures in the game's Display Order
     structures  resid, section (city / fortification / throne / tome), line (row group), th (Town Hall
                 tier it needs), parents (resids or root keys, any of which may be present),
                 cultures (keys that get it; empty for everyone), replaces (generic resids it takes
-                the place of), variant (wizard / vampire tower), tome (resid of the tome)
+                the place of), variant (vampire: a ruler type's own, the Vampire Castle; wizard: what that
+                swaps, the Wizard's Tower), tome (resid of the tome)
 
 How the game links buildings (checked against the editor's data):
 - RequiredStructureProperties / MustHaveStructureProperties on a structure upgrade name properties
@@ -50,13 +52,8 @@ ROOT_OF = {p: k for k, r in ROOTS.items() for p in r['props']}
 LINES = [('Gold', 'gold'), ('Mana', 'mana'), ('Research', 'knowledge'), ('Food', 'food'),
          ('Structure Production', 'production'), ('Unit Production', 'draft'), ('Ocean', 'fish'),
          ('Lava', 'lava'), ('City Stability', 'stability'), ('Trade Structure', 'trade')]
-AFFINITY = re.compile(r'Focus Crystal|Bolstering Matrix|Amplifier Lens')
 # special city types and one-off sources the tree leaves out
 SKIP_PACKS = re.compile(r'CityDefinition_Strategic_|CityUpgrades_Definitions_(EldritchRealms|ArchonProphecy)|RaceTraits_')
-# sub-culture icons whose file name differs from the game's telemetry name
-ICON_ALIAS = {'nomad_conquerers': 'nomad_conquerors', 'mystic_astral_summoners': 'mystic_school_of_summoning',
-              'mystic_spell_arcanists': 'mystic_school_of_potential',
-              'mystic_attunement_seekers': 'mystic_school_of_attunement'}
 
 
 def fields(node):
@@ -168,6 +165,10 @@ def build(game, site):
                   'side': names(f.get('RequiredSideProperties')),
                   'requisites': names(f.get('Requisites')),
                   'city_tier': value(f.get('IsCityTierUpgrade')) == 'true',
+                  # it needs an Affinity (a hero attribute whose Requisites hold Affinity Requisite): the Wizard's Tower's
+                  # Bolstering Matrices and Amplifier Lenses, the Focus Crystals
+                  'affinity': any('Affinity Requisite' in names(fields(game.node(i)).get('Requisites'))
+                                  for n, i in refs(f.get('RequiredHeroAttributeDefinitionLink')) if i in game.raw),
                   'tags': tags(f.get('Tags')), 'cultures': [], 'replaces': []}
 
     # ---- unlocks by player property (tome skills, sub-cultures) ----
@@ -179,29 +180,36 @@ def build(game, site):
             if i in B: unlocked_by.setdefault(i, []).append((prop, game.pack[r]))
 
     # ---- cultures ----
+    # a culture's and a sub-culture's giver (TFactionPropertyGiver): its key, the telemetry name (the culture's name
+    # when that is at its default), its name and icon; a sub-culture's parent, and its place among its culture's in the
+    # game's Display Order, as the faction creation shows them (unitextras.subculture_givers)
+    from unitextras import subculture_givers
+    parent_of, sub_rank = {}, {}
+    for culture, subs in subculture_givers(game):
+        for n, sub in enumerate(subs): parent_of[sub], sub_rank[sub] = culture, n
     cultures = {}
     def giver(rid):
         f = fields(game.node(rid))
-        # the telemetry name matches the site's icon names; it is left out when at its default
         tele = value(f.get('TelemetryName')) or re.sub(r' Culture - Faction Property Giver$', '', game.name(rid))
-        return snake(tele), msgid(f.get('Screen Name'))
-    sub_by_prop = {}
+        return snake(tele), msgid(f.get('Screen Name')), (refs(f.get('Icon')) or [(None, None)])[0][1]
+    def culture(rid):
+        """the key of a culture or sub-culture by its giver, made an entry of cultures"""
+        key, name, icon = giver(rid)
+        parent = giver(parent_of[rid])[0] if rid in parent_of else None
+        if parent: culture(parent_of[rid])
+        cultures.setdefault(key, {'key': key, 'name': name, 'parent': parent, 'icon': icon, 'rank': sub_rank.get(rid, 0)})
+        return key
+    # the player property a sub-culture gives (its Unlock Property), which its own buildings are unlocked by (Primal's
+    # animal temples, which have no City Settings)
+    sub_of_prop = {n.strip(): r for r in game.of_class('TFactionPropertyGiver') if value(fields(game.node(r)).get('Type')) == 'SubCulture'
+                   for n, i in refs(fields(game.node(r)).get('Unlock Property'))}
     for r in game.of_class('TCityCultureSettingsR'):
         s = fields(fields(game.node(r)).get('Settings'))
         c = refs(s.get('Culture Link'))
         if not c or not c[0][1] or c[0][1] not in game.raw: warn.append('culture settings without a culture: ' + game.name(r)); continue
-        ckey, cname = giver(c[0][1])
-        cultures.setdefault(ckey, {'key': ckey, 'name': cname, 'parent': None})
-        key = ckey
+        key = culture(c[0][1])
         sub = refs(s.get('Sub Culture Link'))
-        if sub and sub[0][1] in game.raw:
-            key, sname = giver(sub[0][1])
-            cultures.setdefault(key, {'key': key, 'name': sname, 'parent': ckey})
-            # the player property a sub-culture's own buildings are unlocked by
-            m = re.match(r"^(?:(\w+) Subculture - (.+?)|(\w+) (\w+) Subculture)(?: - Faction Property Giver)?$", sub[0][0])
-            if m:
-                cult, sname_ = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
-                sub_by_prop[(cult.lower(), snake(sname_))] = key
+        if sub and sub[0][1] in game.raw: key = culture(sub[0][1])
         rl = fields(s.get('StructureUpgradeReplacementList'))
         ups = rl.get('Upgrades')
         for it in (ups[1] if ups and ups[0] == 'l' else []):
@@ -215,20 +223,20 @@ def build(game, site):
                     for gn, gi in generic:
                         if gi and str(int(gi, 16)) not in B[target]['replaces']: B[target]['replaces'].append(str(int(gi, 16)))
 
-    # Primal's animal sub-cultures have no City Settings, only the temples they unlock
-    mo = tooltips.read_mo(os.path.join(game.dir, 'Language', 'EN', 'EN.MO'))
-    def sub_of_prop(prop):
-        m = re.match(r'^(\w+) Subculture - (.+?) - Player Property ID$', prop or '')
-        if not m: return None
-        cult, sn = m.group(1).lower(), m.group(2)
-        if (cult, snake(sn)) in sub_by_prop: return sub_by_prop[(cult, snake(sn))]
-        # the text id uses the sub-culture's name or an older one (Oathsworn's Harmony is WISDOM)
-        ids = sorted((k for k in mo if re.search(r'SUBCULTURE_%s@([^@]+)@NAME$' % cult.upper(), k)
-                      and (k.split('@')[-2] == sn.upper() or mo[k] == sn)), key=len)
-        if not ids or cult not in cultures: return None
-        key = cult + '_' + snake(mo[ids[0]])
-        cultures.setdefault(key, {'key': key, 'name': ids[0], 'parent': cult})
-        return key
+    # ---- a ruler type's own throne buildings ----
+    # a ruler type (THeroMainType) swaps throne buildings for its own (StructureUpgradeReplacementList: the Elder Vampire's
+    # and the Vampire Hybrid's Vampire Castle for the Wizard's Tower); a ruler template (TLordTypeTemplate) gives Side
+    # Properties that unlock more of its own (Vampire Castle - Side Unlock: Desecration Chambers, Laboratory). The page's
+    # variants: 'vampire' those, 'wizard' what they swap, shown when the ruler isn't one
+    swapped, ruler_own = set(), set()
+    for r in game.of_class('THeroMainType'):
+        rl = fields(game.node(r)).get('StructureUpgradeReplacementList')
+        for it in (rl[1] if rl and rl[0] == 'l' else []):
+            g = fields(it)
+            swapped.update(i for n, i in refs(g.get('UpgradeLink')))
+            ruler_own.update(i for k, v in g.items() if k.startswith('Replace') for n, i in refs(v))
+    lord_props = {n.strip() for r in game.of_class('TLordTypeTemplate') for n, i in refs(fields(game.node(r)).get('Side Properties'))}
+    ruler_own.update(rid for rid in B if any(p in lord_props for p, pk in unlocked_by.get(rid, [])))
 
     # ---- what each building belongs to ----
     for rid, b in B.items():
@@ -239,18 +247,16 @@ def build(game, site):
             b['tome'] = tome_of.get(b['id'])
             if not b['tome']: warn.append('tome building without a tome in Tomes.json: ' + b['id'])
             continue
-        subs = [k for k in (sub_of_prop(p) for p in props) if k]
+        subs = [culture(sub_of_prop[p]) for p in props if p in sub_of_prop]
         if subs and not b['cultures']: b['cultures'] = sorted(set(subs))
         m = re.search(r'/Culture_(\w+)\.rpk', b['pack'])
         if m and not b['cultures']:
             if b['city_tier'] and not b['req']: b['skip'] = True; continue    # tier-1 keeps of free cities
             b['cultures'] = [m.group(1).lower()]
         allreq = b['req'] + b['must']
-        if any(p in ROOT_OF and ROOT_OF[p] == 'throne' for p in allreq) or 'ThronesOfBlood' in b['pack']:
+        if any(p in ROOT_OF and ROOT_OF[p] == 'throne' for p in allreq) or rid in ruler_own:
             b['section'] = 'throne'
-            b['variant'] = ('vampire' if 'Vampire Castle' in b['uname'] or 'ThronesOfBlood' in b['pack']
-                            else None if AFFINITY.search(b['uname'])
-                            else 'wizard' if b['uname'].startswith("Wizard's Tower") else None)
+            b['variant'] = 'vampire' if rid in ruler_own else 'wizard' if rid in swapped else None
         elif b['cultures'] and not b['replaces'] and any(re.match(r'^City Tier \d - .* - ID$', p) for p in allreq):
             # a culture's own building on its town hall (Shrine of the Wargod), even when it defends
             b['section'] = 'city'
@@ -261,13 +267,13 @@ def build(game, site):
             b['section'] = 'city'
     # City Core lists the buildings every city can build; one that is on no culture's or unlock's list
     # and not there either is abandoned but still in the game (Woodworker, Forester's Guild).
-    # Thrones of Blood brings its Vampire Castle in its own way
+    # A ruler type brings its own in its own way (the Vampire Castle)
     core = [r for r in game.of_class('TCityR') if game.name(r) == 'City Core']
     offered = {i for r in core for n, i in refs(fields(fields(fields(game.node(r)).get('field_8')).get('field_2')).get('Upgrades'))}
     if not offered: warn.append('City Core lists no buildings: abandoned ones are not left out')
     for rid, b in B.items():
         if (offered and rid not in offered and rid not in unlocked_by and not b['cultures']
-                and b.get('section') != 'tome' and 'ThronesOfBlood' not in b['pack']):
+                and b.get('section') != 'tome' and rid not in ruler_own):
             b['skip'] = True
     B = {r: b for r, b in B.items() if not b.get('skip')}
 
@@ -317,7 +323,7 @@ def build(game, site):
     def line_of(b):
         if b['city_tier']: return 'townhall'
         if b['section'] == 'throne':
-            return 'affinity' if AFFINITY.search(b['uname']) else 'tower'
+            return 'affinity' if b['affinity'] else 'tower'
         if b['section'] != 'city': return b['section']
         fam = [m.group(1) for p in b['gives'] + b['req'] for m in [re.match(r'^Tier \d - (.+)$', p)] if m]
         for f, l in LINES:
@@ -333,13 +339,6 @@ def build(game, site):
                                   and by_resid[p]['line'] not in (None, 'townhall')), None)
     for b in B.values():
         if b['line'] is None: b['line'] = 'special'
-
-    # ---- culture icons that exist on the site ----
-    for c in cultures.values():
-        for k in (c['key'], ICON_ALIAS.get(c['key'])):
-            if k and os.path.exists(os.path.join(site, 'Icons', 'Text', k + '.png')): c['icon'] = k; break
-        else:
-            c['icon'] = None    # the page shows the parent culture's icon
 
     out = []
     for b in sorted(B.values(), key=lambda b: (b['section'], b['line'], b['th'] or 0, b['id'])):
@@ -363,8 +362,9 @@ def build(game, site):
             for field, key in (('Screen Description', 'description'), ('Help Text', 'help')):
                 if msgid(f.get(field)): root[key] = msgid(f.get(field))
         roots.append(root)
-    return {'roots': roots, 'cultures': sorted(cultures.values(), key=lambda c: (c['parent'] or c['key'], c['parent'] is not None, c['key'])),
-            'structures': out}, warn, B
+    # a culture, then its sub-cultures in the game's order
+    ordered = sorted(cultures.values(), key=lambda c: (c['parent'] or c['key'], c['parent'] is not None, c['rank'], c['key']))
+    return {'roots': roots, 'cultures': [{k: v for k, v in c.items() if k != 'rank'} for c in ordered], 'structures': out}, warn, B
 
 
 # what the data doesn't tell, from the maintainer: units no player can get, though a structure still unlocks them
@@ -543,6 +543,15 @@ def main():
     acp = None if args.no_mod else args.acp or (aow4diff.mod_acps(cfg) or [None])[0]
     game = Game(cfg, acp)
     data, warn, B = build(game, site)
+    # a culture's icon is the game's, its giver's Icon, in the site's Icons/UnitIcons/<id>.png as the Units menu's
+    # sub-culture icons (unitextras.py), written there if it isn't
+    game.cfg = cfg
+    from ancientwonders import GameIcons
+    icons, folder = GameIcons(game), os.path.join(site, 'Icons', 'UnitIcons')
+    for c in data['cultures']:
+        if not (c['icon'] and icons.write([(None, c['icon'])], folder, c['icon'])):
+            warn.append('no icon for the culture %s' % c['key'])
+            c['icon'] = None
     data = {'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
             'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, **data}
     out = args.out or os.path.join(site, 'Data', 'GEN', 'CityTreeLinks.json')
