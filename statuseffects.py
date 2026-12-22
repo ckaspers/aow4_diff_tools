@@ -18,6 +18,14 @@ Writes Data/GEN/StatusEffects.json: the dump's status effects (Data/EN/StatusEff
     stacks       how many times it stacks, or null
     counters     the slugs of the status effects it counters (and is countered by)
     dispellable  whether a dispel or cleanse can remove it
+    emblem       whether its picture (the dump's icon of its ability, the site's Icons/UnitIcons) is a bare emblem in the
+                 passives' gold or silver, as Charge Resistance's gold shield, Holy Aura's wings and Aimed's sights, and
+                 not a status's badge: a dark disc in a teal ring (Burning, Frozen, Steadfast's round one), a coloured
+                 square or hexagon (Drained, Haunted) or a picture (Blizzard). An emblem has under 3% of its shown pixels
+                 in another colour than its gold (a hue of 20 to 55 degrees, not deeply saturated), a badge 4.5% and
+                 more; 62 of the 259 icons are emblems. The website gives a status its icon in texts, but none for an
+                 emblem, which stood large and loose on its line (the maintainer, 2026-12-22: "Charge Resistance does
+                 not show an icon in-game and it is too large on the website, which looks off")
 
 The game applies a status effect through a status effect description (TMagicStatusEffectDescription, "Magic - Status Effect
 Description"), which names the property (Property Link) and says how it applies: AI Is Positive (the dispels' Positive
@@ -28,7 +36,7 @@ one of them says so, and a property some describe as positive and others as nega
 mind control effects (Dominated, Possessed, Final Ultimatum...) have no description: the game's mind control effects apply
 them. They are negative.
 """
-import argparse, collections, datetime, json, os, sys
+import argparse, collections, colorsys, datetime, json, os, struct, sys, zlib
 
 import aow4diff
 from citytree import Game, fields, refs, names, value
@@ -52,6 +60,58 @@ def tags_of(game, rid, descs, groups):
     return tags
 
 
+def png_rgba(path):
+    """An 8-bit RGBA PNG, not interlaced, as all the site's icons are: its width, height and rows of RGBA bytes."""
+    data = open(path, 'rb').read()
+    if data[:8] != b'\x89PNG\r\n\x1a\n': raise ValueError('not a PNG: ' + path)
+    pos, idat, head = 8, [], None
+    while pos < len(data):
+        n, kind = struct.unpack('>I4s', data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + n]
+        if kind == b'IHDR': head = struct.unpack('>IIBBBBB', body)
+        elif kind == b'IDAT': idat.append(body)
+        elif kind == b'IEND': break
+        pos += 12 + n
+    w, h, depth, ctype, _, _, interlace = head
+    if (depth, ctype, interlace) != (8, 6, 0): raise ValueError('not 8-bit RGBA: ' + path)
+    raw, stride, rows, prev = zlib.decompress(b''.join(idat)), w * 4, [], bytes(w * 4)
+    for y in range(h):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        if f == 1:    # Sub
+            for i in range(4, stride): line[i] = (line[i] + line[i - 4]) & 255
+        elif f == 2:  # Up
+            line = bytearray((a + b) & 255 for a, b in zip(line, prev))
+        elif f == 3:  # Average
+            for i in range(stride): line[i] = (line[i] + ((line[i - 4] if i >= 4 else 0) + prev[i]) // 2) & 255
+        elif f == 4:  # Paeth
+            for i in range(stride):
+                a, b, c = (line[i - 4] if i >= 4 else 0), prev[i], (prev[i - 4] if i >= 4 else 0)
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    return w, h, rows
+
+
+def is_emblem(path):
+    """Whether an icon is a bare emblem in the passives' gold or silver (the docstring's emblem): under 3% of its shown
+    pixels, on a grid of about 64 by 64, in another colour; a pixel is coloured when it isn't dark, is saturated, and is
+    not of the gold's hue or is deeply saturated (Burning's orange flame)."""
+    if not os.path.exists(path): return False
+    w, h, rows = png_rgba(path)
+    shown = coloured = 0
+    for y in range(0, h, max(1, h // 64)):
+        line = rows[y]
+        for x in range(0, w, max(1, w // 64)):
+            r, g, b, a = line[x * 4:x * 4 + 4]
+            if a < 200: continue
+            shown += 1
+            hue, sat, val = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+            if val >= 0.22 and sat > 0.35 and (sat > 0.75 or not 20 / 360 <= hue <= 55 / 360): coloured += 1
+    return bool(shown) and coloured / shown < 0.03
+
+
 def build(game, site):
     read = lambda *p: json.load(open(os.path.join(site, *p), encoding='utf-8-sig'))
     listed = [e['slug'] for e in read('Data', 'EN', 'StatusEffects.json')]
@@ -66,7 +126,7 @@ def build(game, site):
     groups = {g: {i for _, i in refs(fields(game.node(g)).get('List'))} for g in game.of_class('TUnitPropertyGroup')}
     slug_of = {s.upper(): s for s in listed}
 
-    out, missing = [], []
+    out, missing, emblems = [], [], {}
     for slug in listed:
         rid = slug.upper()
         descs = of_property.get(rid, [])
@@ -86,9 +146,13 @@ def build(game, site):
             # mind control: applied by the game's mind control effects, not by a description
             kinds.add('Negative')
             missing.append(abilities.get(slug, {}).get('name', slug))
+        icon = abilities.get(slug, {}).get('icon')
+        if icon and icon not in emblems:
+            emblems[icon] = is_emblem(os.path.join(site, 'Icons', 'UnitIcons', icon + '.png'))
         out.append({'slug': slug, 'name': abilities.get(slug, {}).get('name', ''), 'tags': tags_of(game, rid, descs, groups),
                     'kinds': [k for k in ('Negative', 'Positive') if k in kinds],
-                    'stacks': stacks, 'counters': counters, 'dispellable': dispellable})
+                    'stacks': stacks, 'counters': counters, 'dispellable': dispellable,
+                    'emblem': bool(icon) and emblems[icon]})
     return out, missing
 
 
@@ -111,8 +175,9 @@ def main():
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
     count = collections.Counter(' and '.join(e['kinds']) for e in effects)
-    print('%d status effects (%s); with no description, taken as mind control: %s -> %s'
-          % (len(effects), ', '.join('%d %s' % (n, k) for k, n in count.most_common()), ', '.join(missing) or 'none', out))
+    print('%d status effects (%s; %d with an emblem for a picture); with no description, taken as mind control: %s -> %s'
+          % (len(effects), ', '.join('%d %s' % (n, k) for k, n in count.most_common()), sum(e['emblem'] for e in effects),
+             ', '.join(missing) or 'none', out))
 
 
 if __name__ == '__main__':
