@@ -162,18 +162,31 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   same only when the two copies' scripts match (a diff of copy against copy). `mark_unmerged` runs on each
   side. Viewer: `compare_template.html` (its own page, not `template.html`).
 - `citytree.py` standalone: city tree links for the website (`Game` = game + mod packs +
-  overrides, `build` → roots, cultures, structures; `structure_extras`, `trait_units`, `skill_units`, `unobtainable` → StructurePredictions.json).
+  overrides, `build` → roots, cultures, structures; `structure_extras`, `trait_units`, `skill_units`, `unobtainable`, `improvements` → StructurePredictions.json).
   Imports the modules above, changes none. `unobtainable` (2026-12-21, the maintainer: "All unobtainable structures should be
   excluded", for the site's Search) is {resid: why} of the dump's structures no player can get: one needing a property
   nothing gives in its MustHave, Required or Required Side Properties (named so, `spells.OUT_OF_REACH`: Wizard Tower -
   Unreachable Player Property, the Focus Crystals, Rooms of Recall and Wood Conjurer; or held only by the structures
-  needing it, `spells.holders`: Hero Cap Structure Unlock - Player Property), and a city building no resource names, as
-  the game offers them by lists (City Core, City Settings, unlocks, a dwelling's City Core, operations, events): the
+  needing it, `spells.holders`: Hero Cap Structure Unlock - Player Property), and a structure no resource names, as
+  the game offers city buildings by lists (City Core, City Settings, unlocks, a dwelling's City Core, operations, events)
+  and province improvements by an unlock (`TPropertyUnlockSettings`, which every one a player builds has): the
   Woodworker, Forester's Guild, Forager's Market, (Unused) Hero's Quarters, Eldritch Walls, Outpost - Teleporter (its
-  operation's Upgrade Link is Teleporter - Improvement), the Feudal Keep and Nomad Commune. Not a province improvement:
-  the 18 Magic Victory structures are named by nothing, placed by their Requisites (Doomsday Structure Requisite). 21
-  with the mod, 19 without (the Rooms of Recall); none is on the City Tree. `spells` is imported in the function, as it
-  imports `citytree`.
+  operation's Upgrade Link is Teleporter - Improvement), the Feudal Keep and Nomad Commune, and the 18 Magic Victory
+  structures, its Seeds, Roots and Hearts (2026-12-23, the maintainer: "Seeds/Roots/Hearts are all old mechanics"; a Magic
+  Victory is now won by binding Gold Ancient Wonders and casting an Age spell; until then they counted as placed by their
+  Requisites, Doomsday Structure Requisite, which only story events and scripts name). Magic Ruins stays: the operation
+  that leaves it (Operation: Pillage Magic Victory Structure) says what it pillages in a script. 39 with the mod, 37
+  without (the Rooms of Recall); none is on the City Tree. `spells` is imported in the function, as it imports `citytree`.
+  `improvements` (2026-12-23, the maintainer: "add Beacon of Unity and the Monuments") is the Province Improvements page's
+  tabs: `kinds`, the game's kinds of province improvement (the `TStructureSpecializationProperty` in their Structure
+  Properties: Farm, Forester, Quarry, Mines, Conduit, Research Post, Teleporter, Victory Structure, Monument, by id, the
+  order the game made them), each with `key`, `name` (its Screen Name's msgid, "<farms></farms> Farm"; Victory Structure
+  has none) and the resids of the dump's improvements of it, none unobtainable (Victory Structure keeps Beacon of Unity
+  alone; the two ruins have no kind); and `lines`, the choices of an income picker (`TStructureUpgradeIncomePickerData`:
+  Monument I: Foundation's six "Dedicate to <affinity>", each needing 3 of it, in their Sorting Priority: Order, Chaos,
+  Astral, Materium, Nature, Shadow), each with `name` and the improvements that follow it by their Required Structure
+  Properties, step by step (that affinity's Monument II, III and IV). The same with and without the mod. Before it, the
+  page found its tabs by words in the dump's ids ("farm", "research", "teleporter_"), which missed the Monuments.
 - A pickup (`TPickupR`) names itself in `ScreenName`, without the space other resources have: `alltexts` reads it for a
   `GLOBAL.PICKUPS.<tag>` link ("Abandoned Egg Cluster", not the tag's "Water egg pickup guarded").
 - `alltexts.py` standalone: the website's `Data/EN/all.json` and `concept_tooltips.json` from the live game with the mod (`Texts`: GLOBAL

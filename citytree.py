@@ -7,7 +7,8 @@ Run it after copying a new DUMPALL dump into the website: it reads the site's
 Data/EN/StructureUpgrades.json and Data/EN/Tomes.json, and writes Data/GEN/CityTreeLinks.json, and beside
 it StructurePredictions.json: the resids of every structure whose Show Prediction is off, each one's Help Text, the
 units each structure unlocks, and those each society trait (traits, by the dump's trait id) and hero skill (skills) unlocks,
-and the structures no player can get (unobtainable, {resid: why}).
+the structures no player can get (unobtainable, {resid: why}), and the province improvements by the game's kinds and the
+lines an income picker starts (improvements: the Province Improvements page's tabs, see improvements()).
 The site folder is --site, else config.json's "site". The mod is --acp, else the first .acp in the
 Mods folder; --no-mod (or no mod installed) reads the game alone.
 
@@ -428,10 +429,12 @@ def unobtainable(game, site):
       structures needing it hold ("Hero Cap Structure Unlock - Player Property": the Hero Cap buildings), or one named so
       (`Wizard Tower - Unreachable Player Property`, how the game and the mod switch a building off: the Focus Crystals, the
       Rooms of Recall, the Wood Conjurer)
-    - a city building nothing names: the game offers them by lists (City Core, a culture's City Settings, an unlock, a
-      dwelling's City Core, an operation, an event), so one on none is no longer built (Woodworker, Forester's Guild, the
-      Outpost Teleporter, whose operation builds the Teleporter improvement). Not a province improvement: the Magic Victory
-      structures are on no list, placed by their Requisites (Doomsday Structure Requisite)
+    - a structure nothing names: the game offers city buildings by lists (City Core, a culture's City Settings, an unlock,
+      a dwelling's City Core, an operation, an event) and province improvements by an unlock (TPropertyUnlockSettings),
+      so one on none is no longer built (Woodworker, Forester's Guild, the Outpost Teleporter, whose operation builds the
+      Teleporter improvement; the Magic Victory structures, its Seeds, Roots and Hearts, 2026-12-23 the maintainer:
+      "Seeds/Roots/Hearts are all old mechanics", a Magic Victory now being won by binding Gold Ancient Wonders and casting
+      an Age spell). Magic Ruins, what pillaging one leaves, stays: its operation says what it pillages in a script
     The ids are found in the resources' raw data (spells.holders), as a script's links aren't decoded."""
     from spells import holders, OUT_OF_REACH
     dump = json.load(open(os.path.join(site, 'Data', 'EN', 'StructureUpgrades.json'), encoding='utf-8-sig'))
@@ -446,9 +449,50 @@ def unobtainable(game, site):
                 out[str(e['resid'])] = 'Needs %s, which nothing gives' % n
                 break
         else:
-            if not e.get('is_sector_upgrade') and not held.get(rid):
+            if not held.get(rid):
                 out[str(e['resid'])] = 'Nothing builds it'
     return dict(sorted(out.items(), key=lambda x: int(x[0])))
+
+
+def improvements(game, site, off):
+    """the Province Improvements page's tabs and the lines in them (2026-12-23, the maintainer: "add Beacon of Unity and the
+    Monuments"):
+    kinds   the kinds the game sorts its province improvements in, the TStructureSpecializationProperty in their Structure
+            Properties (Specialization Property: Farm Base, Monument Base, Victory Structure), in the order the game made
+            them (by id). Each has key (its name less "Specialization Property: " and " Base"), name (its Screen Name, a
+            msgid: "<farms></farms> Farm"; Victory Structure has none) and resids: the dump's improvements of that kind a
+            player can build, so none in unobtainable (off: the Magic Victory structures). Ruins have no kind
+    lines   the choices an income picker offers (TStructureUpgradeIncomePickerData: Monument I: Foundation's "Dedicate to
+            Shadow Affinity", needing 3 Shadow), in their Sorting Priority. Each has name (its Screen Name, a msgid) and
+            resids: the improvements that follow it, those needing a property it gives, then those needing what they give
+            (that affinity's Monument II, III and IV)"""
+    dump = json.load(open(os.path.join(site, 'Data', 'EN', 'StructureUpgrades.json'), encoding='utf-8-sig'))
+    S = {hexid(e['resid']): str(e['resid']) for e in dump
+         if e.get('is_sector_upgrade') and hexid(e['resid']) in game.raw and str(e['resid']) not in off}
+    is_kind = lambda i: i in game.raw and game.cls(i) == 'TStructureSpecializationProperty'
+    props = lambda rid, k: [i for n, i in refs(fields(game.node(rid)).get(k))]
+    kinds = {}
+    for rid in S:
+        kind = next((i for i in props(rid, 'Structure Properties') if is_kind(i)), None)
+        if kind: kinds.setdefault(kind, []).append(S[rid])
+    out = {'kinds': [{'key': re.sub(r'^Specialization Property: | Base$', '', game.name(i).strip()),
+                      'name': msgid(fields(game.node(i)).get('Screen Name')), 'resids': sorted(rs, key=int)}
+                     for i, rs in sorted(kinds.items())], 'lines': []}
+    # a kind is no step of a line: what needs one is no upgrade of what has it
+    needs = {rid: set(props(rid, 'RequiredStructureProperties')) for rid in S}
+    gives = {rid: {i for i in props(rid, 'Structure Properties') if not is_kind(i)} for rid in S}
+    lines = []
+    for c in game.of_class('TStructureUpgradeIncomePickerData'):
+        f = fields(game.node(c))
+        have, line = set(props(c, 'Structure Properties')), []
+        while True:
+            step = [rid for rid in S if rid not in line and needs[rid] & have]
+            if not step: break
+            line += step
+            have = set().union(*(gives[rid] for rid in step))
+        if line: lines.append((int(value(f.get('Sorting Priority')) or 0), {'name': msgid(f.get('Screen Name')), 'resids': [S[r] for r in line]}))
+    out['lines'] = [l for p, l in sorted(lines, key=lambda x: x[0])]
+    return out
 
 
 def trait_units(game, site):
@@ -506,14 +550,18 @@ def main():
     hidden, help_texts, unlocks = structure_extras(game, site)
     traits, skills = trait_units(game, site), skill_units(game, site)
     off = unobtainable(game, site)
+    kinds = improvements(game, site, off)
     pred = os.path.join(os.path.dirname(out), 'StructurePredictions.json')
     with open(pred, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({k: data[k] for k in ('generated', 'build', 'mod')} | {'hidden': hidden, 'help': help_texts, 'units': unlocks,
-                                                                       'traits': traits, 'skills': skills, 'unobtainable': off},
+                                                                       'traits': traits, 'skills': skills, 'unobtainable': off,
+                                                                       'improvements': kinds},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
     print('%d structures with Show Prediction off, %d with a help text; units unlocked by %d structures, %d society traits, %d hero skills;'
           ' %d no player can get -> %s' % (len(hidden), len(help_texts), len(unlocks), len(traits), len(skills), len(off), pred))
+    print('  province improvements:', ', '.join('%s %d' % (k['key'], len(k['resids'])) for k in kinds['kinds']),
+          '| lines:', ', '.join(str(len(l['resids'])) for l in kinds['lines']))
 
 
 if __name__ == '__main__':
