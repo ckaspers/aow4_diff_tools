@@ -332,8 +332,12 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   Infestation, and Haunted Graveyard are fine. Small Monster Den seems to be placed too high in the frame"): centred
   on the den's body, its parts but light, the ground, what is strewn round it (`strewn()`: lying no higher than 0.75
   and covering under half its footprint, the bones, gravel, barrels, the Small Monster Den's bone ring; or under a
-  tenth of a footprint 5 across, the Graveyard's broken fences) and its land (TerrainMesh) beyond where it starts
-  fading; the body fits whole within 85% of the picture (0.5% of its points on each side left out), and the outline of
+  tenth of a footprint 5 across, the Graveyard's broken fences; `fallen()`, 2026-12-24, the maintainer: "Brigand Camp
+  looks very bad now": a mesh's flat pieces, its triangles joined by shared corners, no higher than 0.2 and no wider
+  than 1.5, lying further out than 1.3 times the reach of the rest of the body, the barricade's fallen stakes, to 5.1
+  where its standing ones reach 2.9, which had zoomed the camp out to x0.63 and off centre; flat pieces within the
+  den are the den, the Ritual Circle's flagstones, the Large Monster Den's, and at 1.3 no other den changes but the
+  Dragon's Lair by 4px) and its land (TerrainMesh) beyond where it starts fading; the body fits whole within 85% of the picture (0.5% of its points on each side left out), and the outline of
   all parts, less 3% of their surface on each side (each point weighing its triangles' areas), fills at most 85%. So a
   den mostly of land, which fades out at the edges (the Fractured ones, the Astral Rift's rock, the Dragon's Lair's
   carcass and the Graveyard's mound are all TerrainMesh), keeps its framing by surface, and one with a hard outline

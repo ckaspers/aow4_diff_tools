@@ -69,6 +69,7 @@ BACKGROUND = 115, 0.22, 0.9, 0.75  # the red glow (as upstream's: 75 at the top'
 FILL, TRIM = 0.85, 0.03            # frame(): the outline, less TRIM of its surface on each side, fills this at most
 BODY, STRAY = 0.85, 0.005          # frame(): the den's body, less STRAY of its points on each side, fits in this
 STREWN = 0.75, 0.5, 0.1, 5         # strewn(): low and sparse, or spread sparse and wide
+FALLEN = 0.2, 1.5, 1.3             # flat_pieces(): no higher, no wider than this; fallen(): this far beyond the den
 AMBIENT, DIFFUSE = 0.44, 0.9       # the light
 CUTOUT = 128                       # a cut-out texture's alpha below this is a hole
 WATER, DEPTH = (14, 58, 60), 0.8   # --sea: the colour what lies deeper than DEPTH fades to
@@ -417,11 +418,50 @@ def strewn(p):
     return max(ys) <= STREWN[0] and cover < STREWN[1] or cover < STREWN[2] and max(w, d) >= STREWN[3]
 
 
+def flat_pieces(p):
+    """a part's pieces (its triangles joined by shared corners) that lie flat on the ground, small, no higher than
+    FALLEN[0] and no wider than FALLEN[1]: [(their points, their middle (x, z))]"""
+    parent = {}
+    def root(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    corner = [tuple(round(c, 3) for c in v[0]) for v in p['verts']]
+    for t in p['tris']:
+        r = root(corner[t[0]])
+        for k in t[1:]: parent[root(corner[k])] = r
+    pieces = {}
+    for k in range(len(p['verts'])): pieces.setdefault(root(corner[k]), []).append(k)
+    out = []
+    for ks in pieces.values():
+        xs, ys, zs = zip(*(p['verts'][k][0] for k in ks))
+        if max(ys) <= FALLEN[0] and max(max(xs) - min(xs), max(zs) - min(zs)) <= FALLEN[1]:
+            out.append((set(ks), ((min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2)))
+    return out
+
+
+def fallen(body):
+    """{id(part): its points} of the flat pieces (flat_pieces()) lying further out than FALLEN[2] times the reach of
+    the rest of the den's body from its middle: the Brigand Camp's barricade's fallen stakes, to 5.1 where its standing
+    ones reach 2.9. Flat pieces within the den are the den (the Ritual Circle's flagstones)"""
+    flat = {id(p): flat_pieces(p) for p in body if not p['terrain']}
+    rest = [v[0] for p in body if not p['terrain'] for k, v in enumerate(p['verts'])
+            if not any(k in ks for ks, _ in flat[id(p)])]
+    if not rest: return {}
+    cx = (min(v[0] for v in rest) + max(v[0] for v in rest)) / 2
+    cz = (min(v[2] for v in rest) + max(v[2] for v in rest)) / 2
+    reach = max(math.hypot(v[0] - cx, v[2] - cz) for v in rest)
+    return {i: set().union(*(ks for ks, (x, z) in pieces if math.hypot(x - cx, z - cz) > FALLEN[2] * reach))
+            for i, pieces in flat.items()}
+
+
 def frame(parts, azimuth=35, elevation=40, sea=False):
     """the camera: {eye, right, up, fwd, centre (of what it frames, in the model's space), ox, oy (the picture's centre
     as camera() sees it), focal, body, surface (the two focal lengths it is the smaller of)}. The picture is centred on
     the den's body: its parts but light (an additive blend), the ground, what is strewn round it (strewn(): bones,
-    gravel, barrels, which run off the picture's edges, as on upstream's pictures) and its land (a TerrainMesh: the
+    gravel, barrels, which run off the picture's edges, as on upstream's pictures; fallen(): the flat pieces lying
+    beyond the rest, the Brigand Camp's fallen stakes) and its land (a TerrainMesh: the
     Graveyard's mound, the Dragon's Lair's carcass, the Fractured plate) beyond where it starts fading (LAND_FADE[0]),
     as it blends into the ground anyway; the outermost STRAY of its points on each side left out, a stray point or two.
     The body fits whole within BODY of the picture, and the outline of all the parts, less on each side the outermost
@@ -456,8 +496,9 @@ def frame(parts, azimuth=35, elevation=40, sea=False):
                     area = math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
                     for k in t: weight[k] += area
             if p['terrain']: cx, cz, reach = land(p)
-            for v, wt in zip(p['verts'], weight):
-                if not wt or sea and v[0][1] <= FRAME_FROM: continue
+            down = set() if weigh else strewn_out.get(id(p), set())
+            for k, (v, wt) in enumerate(zip(p['verts'], weight)):
+                if not wt or sea and v[0][1] <= FRAME_FROM or k in down: continue
                 if p['terrain'] and math.hypot(v[0][0] - cx, v[0][2] - cz) > reach * land_to: continue
                 x, y, z = cam(v[0])
                 sx.append((x / z, wt))
@@ -474,6 +515,7 @@ def frame(parts, azimuth=35, elevation=40, sea=False):
                 if acc > cut: break
             ends.append(x)
         return ends
+    strewn_out = fallen(core)
     (x0, x1), (y0, y1) = (span(v, STRAY) for v in outline(core))
     body = BODY / max(x1 - x0, y1 - y0)
     (a0, a1), (b0, b1) = (span(v, TRIM) for v in outline(framed, weigh=True, land_to=99))
