@@ -356,8 +356,15 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   mask texture's alpha glows (sparse on the Mistwalker totem's and Wild Hunt's, the whole banner; B is high nearly
   everywhere, not the glow); a TerrainMesh effect's mesh (the Fractured plate, the Astral Rift's rock, the Lithorine
   leylines) is land, which in play blends into the ground round it: it fades out from 60% to 92% of its reach (an
-  octagon's edges otherwise). Not read: normal maps, second textures, UV scrolling, vertex colours' rgb; billboards
-  (kelp) and particle effects (the Astral Rift's beam) are left out. Standard library only, a z-buffered rasteriser at
+  octagon's edges otherwise). A BillBoard effect's mesh is cards turned to face the camera (2026-12-24, the maintainer:
+  "Are you sure you can't get the seaweed onto the Spawning Shoal?"): its vertices' semantic 0x11 (float3) is each
+  card's anchor, the same for its four corners, and their positions and normals are the card's own, x across, y up, z
+  towards the camera (the Shoal's lean back, their tops away from it); KeepAxisY turns them round the vertical only
+  (`faced`). They are cut out as leaves are and left out of the framing, as they turn with the camera. Two dens have
+  them, both with anchors: the Spawning Shoal's 18 coral fronds at its back, their feet under the water, and the
+  Haunted Graveyard's candle flames (CandleFire, glowing), which sit on its candles. Not read: normal maps, second
+  textures, UV scrolling, vertex colours' rgb; particle effects (the Astral Rift's beam, a den's `TGCFXSpawnerCR`)
+  are left out. Standard library only, a z-buffered rasteriser at
   twice the size, then halved. `bc7.block_bc3` decodes BC3 textures.
 - `hudimages.py` standalone: the interface's images by the names the UI gives them
   (`Content/Title/UI/Resources/Atlas/*.xaml`: `x:Key` → `[LIBRARY]TXA\<atlas>?<id>`, all 2214 in that one form).

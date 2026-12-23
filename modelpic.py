@@ -29,9 +29,11 @@ The format, beyond clbicons.py's (as found in these libraries):
     mesh        after its definition, a vertex declaration 04 14 00 15 04 16 08 17 0c: u32 stride, u32 element
                 count, u32 1, per element (u32 semantic, u16 format, u16 offset), u32 vertex count, a data
                 descriptor (clbicons' 0x16); semantics 0x10 position (float3), 0x40 normal (float3), 0x30 uv
-                (float2), 0x20 colour (ubyte4), 0x70 tangent (float4). Then an index declaration 03 14 00 15 01 16
-                05: u8 index size (1 = u16), u32 index count, a data descriptor; a triangle list. Positions are in
-                the model's space, y up
+                (float2), 0x20 colour (ubyte4), 0x70 tangent (float4), 0x11 a billboard's anchor (float3: the point
+                its card stands on, the same for its four corners; its positions and normals are then the card's, x
+                across, y up, z towards the camera). Then an index declaration 03 14 00 15 01 16 05: u8 index size
+                (1 = u16), u32 index count, a data descriptor; a triangle list. Positions are in the model's space,
+                y up
     material    "[LIB]MAT\\n", its name, "[SYSTEM_EFFECTS]EFFECT\\k", the effect's name (Default, BillBoard,
                 Vegetation, Unlit, TerrainMesh), then its parameters by name, each followed by its value: 16 bytes
                 (four floats, or an int), a texture's "[LIB]TX\\k" and its file. Read here (look()): BlendMode 1 cuts
@@ -43,14 +45,16 @@ The format, beyond clbicons.py's (as found in these libraries):
                 vertices are 0); Colorize's first three tint the texture; an Unlit effect is not shaded, its Strength
                 brightens it; EmissiveStrength times the MaskTexture's alpha glows (the Mistwalker totem's eyes and
                 runes, a banner whole); a TerrainMesh effect's mesh is land (the Fractured plate, the Lithorine
-                leylines), which in play blends into the land round it: here it fades out towards its outline
+                leylines), which in play blends into the land round it: here it fades out towards its outline; a
+                BillBoard effect's mesh is cards (the Spawning Shoal's coral fronds), turned to face the camera
+                (KeepAxisY: round the vertical only) and cut out as leaves are
     model       its definition, then its meshes and their materials in turn
     texture     its definition, its file's name, then clbicons' texture record; format 151 is BC3 (DXT5), 131
                 BC1, 191 BC7, 83 RGBA, 172 a normal map. A texture array (TXA): its layers' records in turn, each
                 with its smaller copies
 What else a material's shader does (normal maps, bloom, a second texture, scrolling, vertex colours' rgb) is not read:
-the picture takes the diffuse texture, lit from the upper left. Billboard meshes (kelp leaves) and particle effects
-(the Astral Rift's beam) are left out.
+the picture takes the diffuse texture, lit from the upper left. Particle effects (the Astral Rift's beam, a den's
+TGCFXSpawnerCR) are left out.
 """
 import argparse, math, os, re, struct, sys
 
@@ -59,7 +63,7 @@ from clbicons import lz4_block
 
 VDECL = b'\x04\x14\x00\x15\x04\x16\x08\x17\x0c'
 IDECL = b'\x03\x14\x00\x15\x01\x16\x05'
-SEM = {0x10: 'pos', 0x40: 'normal', 0x30: 'uv', 0x20: 'color', 0x70: 'tangent'}
+SEM = {0x10: 'pos', 0x40: 'normal', 0x30: 'uv', 0x20: 'color', 0x70: 'tangent', 0x11: 'anchor'}
 DATE = re.compile(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d')
 KIND = re.compile(r'\[(\w+)\](MODEL|MESH|MAT|TX|TXA)\\\d+')
 
@@ -115,7 +119,8 @@ class Model:
             yield name, at, defs[n + 1][1] if n + 1 < len(defs) else len(self.recs)
 
     def meshes(self):
-        """{mesh: {verts [(position, normal, uv, the vertex colour's alpha 0..1)], tris}}"""
+        """{mesh: {verts [(position, normal, uv, the vertex colour's alpha 0..1)], tris, anchors}}: a billboard's
+        positions and normals are its cards' corners round their anchors (each vertex's, or None)"""
         if 'meshes' in self.cache: return self.cache['meshes']
         out = self.cache['meshes'] = {}
         for name, at, end in self.spans('MESH'):
@@ -140,7 +145,9 @@ class Model:
                               struct.unpack_from('<3f', vdata, base + elems['normal']) if 'normal' in elems else (0, 1, 0),
                               struct.unpack_from('<2f', vdata, base + elems['uv']) if 'uv' in elems else (0, 0),
                               vdata[base + elems['color'] + 3] / 255 if 'color' in elems else 1.0))
-            out[name] = {'verts': verts, 'tris': [idx[k:k + 3] for k in range(0, len(idx) - 2, 3)]}
+            anchors = [struct.unpack_from('<3f', vdata, k * stride + elems['anchor']) for k in range(nverts)] \
+                if 'anchor' in elems else None
+            out[name] = {'verts': verts, 'tris': [idx[k:k + 3] for k in range(0, len(idx) - 2, 3)], 'anchors': anchors}
         return out
 
     def first_texture(self, at, end):
@@ -258,23 +265,26 @@ def look(m):
     behind: the Lithorine crystals' glow, the Astral Rift's beam), tint (Colorize), gain (an Unlit effect's Strength),
     unlit (an Unlit effect is not shaded), emissive (EmissiveStrength), its alpha remapped from AlphaRangeStart..End
     to 0..1, and times the vertex colour's alpha where VertexAlphaMeaning is 3 (the Fractured glow's streaks); a
-    TerrainMesh effect's mesh is land (the Fractured plate, the Lithorine leylines), blending into the land round it"""
+    TerrainMesh effect's mesh is land (the Fractured plate, the Lithorine leylines), blending into the land round it;
+    a BillBoard effect's mesh is cards turned to face the camera (billboard: 'upright' where KeepAxisY turns them
+    round the vertical only, else 'facing'), cut out as leaves are (the Spawning Shoal's coral fronds)"""
     v = m.get('values', {})
     f = lambda name, n=1: struct.unpack('<%df' % n, v[name][:4 * n]) if len(v.get(name, b'')) >= 4 * n else None
     i = lambda name: struct.unpack('<I', v[name][:4])[0] if len(v.get(name, b'')) >= 4 else 0
-    blend, unlit = i('BlendMode'), m.get('effect') == 'Unlit'
-    return {'mode': 'cutout' if blend == 1 or m.get('effect') == 'Vegetation' else 'blend' if blend == 2 else 'solid',
+    blend, unlit, board = i('BlendMode'), m.get('effect') == 'Unlit', m.get('effect') == 'BillBoard'
+    return {'mode': 'cutout' if blend == 1 or m.get('effect') == 'Vegetation' or board else 'blend' if blend == 2 else 'solid',
             'additive': (f('BlendAdditive') or (0,))[0] if blend == 2 else 0, 'tint': f('Colorize', 3) or (1.0, 1.0, 1.0),
             'gain': (f('Strength') or (1,))[0] if unlit else 1.0, 'unlit': unlit,
             'emissive': (f('EmissiveStrength') or (0,))[0],
             'range': ((f('AlphaRangeStart') or (0,))[0], (f('AlphaRangeEnd') or (1,))[0]),
-            'vertex_alpha': i('VertexAlphaMeaning') == 3, 'terrain': m.get('effect') == 'TerrainMesh'}
+            'vertex_alpha': i('VertexAlphaMeaning') == 3, 'terrain': m.get('effect') == 'TerrainMesh',
+            'billboard': ('upright' if (f('KeepAxisY') or (0,))[0] else 'facing') if board else None}
 
 
 def parts_of(libs, refs, sea=False):
     """what to draw of models and meshes: [{name, verts, tris, tex, glow (the mask texture), look()'s, strength (an
-    alpha's factor), sources, material, file}]; a flat mesh lies on the ground (mode 'ground'), drawn first and
-    blended"""
+    alpha's factor), anchors (a billboard's: its cards' corners are round them, turned to the camera by faced()),
+    sources, material, file}]; a flat mesh lies on the ground (mode 'ground'), drawn first and blended"""
     out = []
     for ref in refs:
         M = libs.of(ref)
@@ -283,10 +293,11 @@ def parts_of(libs, refs, sea=False):
             me = M.meshes().get(mesh) or sys.exit('no mesh %s' % mesh)
             m = libs.of(mat).materials().get(mat, {}) if mat and KIND.fullmatch(mat) and \
                 KIND.fullmatch(mat).group(1).lower() in libs.paths else {}
-            if 'billboard' in m.get('effect', '').lower(): continue
-            ys = [v[0][1] for v in me['verts']]
-            if sea and max(ys) <= SURFACE: continue
             how = look(m)
+            anchors = me['anchors'] if how['billboard'] and me['anchors'] else None
+            if how['billboard'] and not anchors: continue
+            ys = [v[0][1] + (anchors[k][1] if anchors else 0) for k, v in enumerate(me['verts'])]
+            if sea and max(ys) <= SURFACE: continue
             def texture(param):
                 ref = m.get('textures', {}).get(param)
                 texs = libs.of(ref[0]).textures() if ref and KIND.fullmatch(ref[0]).group(1).lower() in libs.paths else {}
@@ -296,7 +307,7 @@ def parts_of(libs, refs, sea=False):
             # what glows: the mask's alpha (sparse on the Mistwalker totem's and Wild Hunt's, whole on a banner's)
             tex, glow = texture('DiffuseTexture'), texture('MaskTexture') if how['emissive'] > 0 else None
             out.append({'name': mesh, 'verts': me['verts'], 'tris': me['tris'], 'tex': tex, **how, 'strength': 1.0,
-                        'glow': glow,
+                        'glow': glow, 'anchors': anchors,
                         'sources': {M.path} | {t.path for t in (tex, glow) if t},
                         'material': '%s (%s)' % (mat, m.get('effect')), 'file': diff[1] if diff else None})
     return out
@@ -339,7 +350,7 @@ def decal(game, libs, settings, f):
     texs = M.textures()
     return {'name': '%s %s' % (game.name(settings), image), 'verts': verts, 'tris': [(0, 1, 2), (0, 2, 3)],
             'tex': Texture(M, texs[image][1]) if image in texs else None, **look({}), 'mode': 'ground',
-            'strength': strength, 'glow': None, 'sources': {M.path},
+            'strength': strength, 'glow': None, 'anchors': None, 'sources': {M.path},
             'material': 'decal %.1f x %.1f, %.0f degrees' % (abs(2 * hx), abs(2 * hz), math.degrees(turn)),
             'file': texs.get(image, ('?',))[0]}
 
@@ -459,7 +470,8 @@ def fallen(body):
 def frame(parts, azimuth=35, elevation=40, sea=False):
     """the camera: {eye, right, up, fwd, centre (of what it frames, in the model's space), ox, oy (the picture's centre
     as camera() sees it), focal, body, surface (the two focal lengths it is the smaller of)}. The picture is centred on
-    the den's body: its parts but light (an additive blend), the ground, what is strewn round it (strewn(): bones,
+    the den's body: its parts but light (an additive blend), billboards (they turn with the camera: the Shoal's coral
+    fronds, which stand at its back), the ground, what is strewn round it (strewn(): bones,
     gravel, barrels, which run off the picture's edges, as on upstream's pictures; fallen(): the flat pieces lying
     beyond the rest, the Brigand Camp's fallen stakes) and its land (a TerrainMesh: the
     Graveyard's mound, the Dragon's Lair's carcass, the Fractured plate) beyond where it starts fading (LAND_FADE[0]),
@@ -471,7 +483,7 @@ def frame(parts, azimuth=35, elevation=40, sea=False):
     one with a hard outline (the Brigand Camp's barricade, the Lithorine crystals, the Mistwalker tree, the Crusader
     Host's banners) by its body, so that nothing of it is cut off and ground shows round it (2026-12-24, the
     maintainer: "you have zoomed in too much on most Bronze and Silver pictures")"""
-    framed = [p for p in parts if p['mode'] != 'ground' and p['additive'] <= 0.5]
+    framed = [p for p in parts if p['mode'] != 'ground' and p['additive'] <= 0.5 and not p['billboard']]
     core = [p for p in framed if not strewn(p)] or framed
     pts = [v[0] for p in framed for v in p['verts'] if not sea or v[0][1] > FRAME_FROM]
     lo, hi = [min(p[k] for p in pts) for k in range(3)], [max(p[k] for p in pts) for k in range(3)]
@@ -531,6 +543,18 @@ def land(p):
     return cx, cz, max(math.hypot(x - cx, z - cz) for x, z in zip(xs, zs))
 
 
+def faced(p, right, up, fwd):
+    """a billboard's vertices turned to face the camera: each corner's x across the picture, y up (the vertical where
+    'upright': KeepAxisY), z towards the camera (the Shoal's fronds lean back, their tops away from it), round its
+    anchor; its normals turned with them"""
+    if p['billboard'] == 'upright':
+        up, back = (0.0, 1.0, 0.0), norm((-fwd[0], 0.0, -fwd[2]))
+    else: back = tuple(-c for c in fwd)
+    turn = lambda v: tuple(v[0] * right[i] + v[1] * up[i] + v[2] * back[i] for i in range(3))
+    return [(tuple(a + b for a, b in zip(anchor, turn(v[0]))), turn(v[1]), v[2], v[3])
+            for v, anchor in zip(p['verts'], p['anchors'])]
+
+
 def camera(eye, right, up, fwd):
     """a point as the camera sees it: (across, up, along its axis)"""
     def cam(p):
@@ -563,6 +587,7 @@ def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
     order = {'ground': 0, 'solid': 1, 'cutout': 1, 'blend': 2}
     for part in sorted(parts, key=lambda p: order[p['mode']]):
         verts, tex, mode, (tr, tg, tb), strength = part['verts'], part['tex'], part['mode'], part['tint'], part['strength']
+        if part['billboard']: verts = faced(part, right, up, fwd)
         glow, emissive, unlit, cover = part['glow'], part['emissive'], part['unlit'], 1 - part['additive']
         tr, tg, tb = tr * part['gain'], tg * part['gain'], tb * part['gain']
         (a0, a1), valpha = part['range'], part['vertex_alpha']
@@ -678,13 +703,14 @@ def main():
     parts += parts_of(libs, args.refs, args.sea)
     if not args.out:
         for p in parts:
-            ys = [v[0][1] for v in p['verts']]
-            print('%s  %d triangles, y %.2f..%.2f  %s  %s, tint %s%s%s%s%s  %s' % (p['name'], len(p['tris']), min(ys), max(ys),
+            ys = [v[0][1] + (p['anchors'][k][1] if p['anchors'] else 0) for k, v in enumerate(p['verts'])]
+            print('%s  %d triangles, y %.2f..%.2f  %s  %s, tint %s%s%s%s%s%s  %s' % (p['name'], len(p['tris']), min(ys), max(ys),
                   p['material'], p['mode'], '/'.join('%.2f' % t for t in p['tint']),
                   ', strength %.2f' % p['strength'] if p['strength'] != 1 else '',
                   ', emissive %g' % p['emissive'] if p['glow'] else '',
                   ', light %.2f' % p['additive'] if p['additive'] else '',
-                  ', unlit' if p['unlit'] else ', land' if p['terrain'] else '', p['file'] or 'no texture'))
+                  ', unlit' if p['unlit'] else ', land' if p['terrain'] else '',
+                  ', billboard (%s)' % p['billboard'] if p['billboard'] else '', p['file'] or 'no texture'))
         return
     rgba = render(parts, args.azimuth, args.elevation, args.size, args.sea)
     clbicons.write_png(args.out, args.size, args.size, rgba)
