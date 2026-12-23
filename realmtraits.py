@@ -11,7 +11,12 @@ Writes Data/GEN/RealmTraits.json, and the traits' icons to Icons/RealmTraits/<im
 
 A trait is a TPlayerEmpireWorldTraitR. The schema names its fields; the decoder shows them by number: field_0 Name,
 field_1 Description, field_2 Icon, field_6 Category (left out at its default, 4 Misc), field_12 Sub-Category, Entries
-the mutually exclusive traits. Deprecated traits and Campaign Only ones (category 5) are left out.
+the mutually exclusive traits. Deprecated traits and Campaign Only ones (category 5) are left out, as are a story
+realm's: one filed in a story realm's pack (inplay.py's STORY_PACK: Rings of Fate, Harbinger's Hive, Urrath's Grasp,
+the Secrets of the Archmages realms' Devastated Pangea, Lava Drenched Realm and Burrowed Realm), and a copy of a trait
+that only story realms' worlds hold (a TPlayerEmpireWorldTemplate whose Resource Pack File is a story realm's: the
+base game's "Base_NatureRealm.rpk"...) where another of its name isn't (the Nature Mission's Islands, Low Population
+(Campaign Version)). Highlands, which nothing holds, is marked OLD (RETIRED).
 Texts are filled in as all.json's are (alltexts.Texts), from the trait's own text links.
 
 The icon: the trait's Icon names an image in one of the GAMEPLAY_ICONS libraries by atlas and id (atlas_names reads
@@ -29,8 +34,8 @@ CLIME = 1
 # Complexity (field_14, left out at its default 1)
 COMPLEXITY = {0: 'SIMPLE_TRAIT', 1: 'NORMAL_TRAIT', 2: 'COMPLEX_TRAIT'}
 CAMPAIGN_ONLY = 5
-# traits that are no choice in the realm setup, by their editor name
-LEFT_OUT = re.compile(r'Story Realm|Campaign Version|Nature Mission|\bOLD\b')
+# a trait the developers marked OLD in its editor name (Highlands, which nothing uses), as inplay.py reads DEPRECATED
+RETIRED = re.compile(r'\bOLD\b')
 
 
 def leader_names(game, T):
@@ -149,10 +154,16 @@ def main():
     all_traits = set(game.of_class('TPlayerEmpireWorldTraitR'))
     # a bundle's parts (the Seven Sisters realm's three sets) are no choice of their own
     parts = {i for r in all_traits for n, i in alltexts.all_refs(fields(game.node(r)).get('field_5')) if i in all_traits}
+    # a story realm's world: its pack is a story realm's ("Base_NatureRealm.rpk", "ArchonProphecy_StoryRealm2_...")
+    from inplay import STORY_PACK    # ancientwonders.py imports this module, and spells.py it
+    from spells import holders
+    held = holders(game, all_traits)
+    story_world = lambda w: game.cls(w) == 'TPlayerEmpireWorldTemplate' and \
+        bool(STORY_PACK.search('/' + (value(fields(game.node(w)).get('Resource Pack File')) or '')))
     traits = []
     for rid in all_traits:
         f = fields(game.node(rid))
-        if value(f.get('Is Deprecated')) == 'true' or rid in parts or LEFT_OUT.search(game.name(rid)): continue
+        if value(f.get('Is Deprecated')) == 'true' or rid in parts or STORY_PACK.search(game.pack[rid]) or RETIRED.search(game.name(rid)): continue
         cat = value(f.get('field_6'))
         sub = refs(f.get('field_12'))
         # left out at its default: a Misc trait has a subcategory, a Clime trait ("Desert Realm - Clime Realm Trait",
@@ -182,15 +193,16 @@ def main():
         complexity = value(f.get('field_14'))
         complexity = T.T.get('REALM_TRAIT@TRAIT_COMPLEXITY@' + COMPLEXITY.get(int(complexity) if complexity else 1, 'NORMAL_TRAIT'), '')
         traits.append({'resid': str(int(rid, 16)), 'name': name, 'complexity': complexity, 'description': description,
-                       'category': cat, 'written': written, 'subcategory': (T.link_text(sub[0][1], 'Name') if sub and sub[0][1] in game.raw else None),
+                       'category': cat, 'written': written, 'story': bool(held.get(rid)) and all(map(story_world, held[rid])), 'subcategory': (T.link_text(sub[0][1], 'Name') if sub and sub[0][1] in game.raw else None),
                        'exclusive': list(dict.fromkeys(e for e in exclusive if e and e != name)),
                        'dlc': dlc.upper() if dlc not in ('Title', 'MOD') else None, 'icon': icon})
-    # one trait can be in the game twice (Birds of Paradise: its houses, filed under Inhabitants, and its marauders,
-    # with no category): keep the one whose category the game writes
+    # one trait can be in the game twice: a story realm's copy, which only story realms' worlds hold (the Nature
+    # Mission's Islands, Low Population (Campaign Version)), gives way to the other; else (Birds of Paradise: its
+    # houses, filed under Inhabitants, and its marauders, with no category) the one whose category the game writes
     seen, unique = set(), []
-    for t in sorted(traits, key=lambda t: (not t['written'], t['category'], t['subcategory'] or '', t['name'])):
+    for t in sorted(traits, key=lambda t: (t['story'], not t['written'], t['category'], t['subcategory'] or '', t['name'])):
         if t['name'] not in seen: seen.add(t['name']); unique.append(t)
-    for t in unique: del t['written']
+    for t in unique: del t['written'], t['story']
     # the game shows an exclusion both ways (Ruined Realm: "No Free Cities", which lists it): own entries first
     names = {t['name'] for t in unique}
     for t in unique:

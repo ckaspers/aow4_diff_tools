@@ -11,7 +11,10 @@ Pictures aren't in the game's readable icon libraries: the site's own are found 
 (Data/GEN/WorldStructures.json, CosmicHappenings.json), whose text ids are the game's.
 
     infestations  key, name, tier, dlc, water, description, lore, picture, reward {resource, tier}, size {start, max,
-                  growth}, pools [{label, units, others}]: a pool per variant (a Mistwalker Camp per season)
+                  growth}, pools [{label, units, others, happening}]: a pool per variant (a Mistwalker Camp per
+                  season), and one per copy a quest or a happening places with other units, named by it (a Lost
+                  Soul's Small Monster Den, "The Blighted Village"; Fiendish Takeover's Ritual Circle, whose
+                  happening is its tab on the site, "Intrigue")
     landmarks     key, name, dlc, lore, adjacent, city (the texts for adjacent provinces and for a city with enough of
                   them), enchantments {name, description, icon}, units (ids in Units.json), picture, icon
     happenings    key, name, group (Minor, Major, Intrigue, Special, Oceanic), category (an Oceanic one's Minor or Major), dlc,
@@ -28,8 +31,6 @@ import aow4diff, alltexts, bc7, clbicons, script, tmlicons, tooltips
 from ancientwonders import Effects, GameIcons, Story, WORDS, bare, text_of as aw_text, tree, unit_pools
 from citytree import Game, fields, refs, names, value, tags, msgid, hexid, units_needing
 
-# a structure placed only by a story realm, a tome or a happening repeats the normal one under its name
-LEFT_OUT = re.compile(r'^\s*TSR |Lost Soul|^Intrigue Happening|Vision of Promise|Beacon of Light')
 TIERS = ('Bronze', 'Silver', 'Gold')
 VARIANT = re.compile(r' - (Spring|Summer|Autumn|Winter) - ')
 # TSpawner fields the decoder leaves out at their defaults (schema_db.json)
@@ -93,25 +94,81 @@ def pictures(site):
     return out
 
 
+def placer(game, T, rid, held):
+    """what puts a den the map generator doesn't place on the map, as the game names it: the happening its holders lead
+    up to (Fiendish Takeover's Ritual Circle, the Colonnade Garden region's Dragon's Lair), else the quest that asks to
+    destroy it, by the title of the event that gives it (a Lost Soul's Small Monster Den: "The Blighted Village").
+    (name, whether it is a happening's); None for a story realm's (the Umbral Nest Eldritch Realms' second story realm
+    and Archon Prophecy's second place, which leaves a Beacon of Light), ('', False) when nothing is found"""
+    from inplay import STORY_PACK
+    from spells import holders    # spells.py imports this module
+    seen, level = {rid}, [rid]
+    for _ in range(6):
+        up = holders(game, set(level))
+        level = [h for x in level for h in sorted(up.get(x, ())) if h not in seen and not seen.add(h)
+                 and not game.cls(h).startswith(('TFX', 'TGCM'))]    # a chance match of the id's bytes in a picture
+        crisis = [h for h in level if game.cls(h) == 'TScriptedWorldCrisisResource']
+        if crisis:
+            if STORY_PACK.search(game.pack[crisis[0]]): return None
+            return alltexts.plain_name(text_of(T, crisis[0], 'Name')), True
+        if not level: break
+    for o in sorted(held.get(rid, ())):
+        if game.cls(o) != 'TQuestObjectiveDestroySpawnerBaseSettings': continue
+        for q in sorted(holders(game, {o}).get(o, ())):
+            if STORY_PACK.search(game.pack[q]): continue
+            for n, ev in refs(fields(game.node(q)).get('Intro event')):
+                if ev not in game.raw: continue
+                title = T.T.get(msgid(fields(fields(game.node(ev)).get('Text [Title]')).get('DEFAULT')) or '', '')
+                if title: return alltexts.plain_name(title), False
+    return '', False
+
+
 def infestations(game, T, texts, site, warn):
+    """the dens, a card per name. The one the map generator places (an RMG structure definition in a primary structure
+    pick list) is the card; one a quest or a happening places under the same name, with other units (a Lost Soul's,
+    Fiendish Takeover's, a handcrafted region's), adds them as a pool named by what places it (placer); one with the
+    same units adds nothing. A city's ruins (Vision of Promise's guarded City Ruins, which the Prophecy card has with
+    their defenders) are no den, nor is one with no tier (the Unholy Procession, whose Lost Souls quest is
+    deprecated)"""
+    from spells import holders    # spells.py imports this module
     pools, others = unit_pools(game, texts)
     picture_of = pictures(site)
-    got = {}
+    dens = []
     for rid in game.of_class('TStructureR'):
+        req = names(fields(game.node(rid)).get('Requisites'))
+        if 'Infestation Spawner Requisite' in req and 'City Structure Requisite' not in req: dens.append(rid)
+    held = holders(game, set(dens))
+    defs = {h for r in dens for h in held.get(r, ()) if game.cls(h) == 'TRMGStructureDefinition'}
+    lists = holders(game, defs)
+    mapped = {r for r in dens for d in held.get(r, ()) if d in defs
+              if any(game.cls(p) == 'TRMGPrimaryStructurePickListR' for p in lists.get(d, ()))}
+    dens.sort(key=lambda r: r not in mapped)
+    got, cats = {}, {}
+    for rid in dens:
         f = fields(game.node(rid))
         name_id = msgid(f.get('Screen Name'))
-        if 'Infestation Spawner Requisite' not in names(f.get('Requisites')) or LEFT_OUT.search(game.name(rid)): continue
         ent = entries(game, rid)
         tier = re.search(r'@(BRONZE|SILVER|GOLD)$', msgid(f.get('Type Descriptor')) or '')
         if not tier:
-            warn.append('%s: no tier' % game.name(rid))
+            if rid in mapped: warn.append('%s: no tier' % game.name(rid))
             continue
         name = alltexts.plain_name(text_of(T, rid, 'Screen Name'))
         spawn, inf = ent.get('UNITSPAWNER', {}), ent.get('INFESTATION', {})
         cat = value(spawn.get('UnitPoolCategory')) or ''
+        if cat in cats.get(name, ()): continue
         variant = VARIANT.search(game.name(rid))
-        pool = {'label': variant.group(1) if variant else '', 'units': pools.get(cat, []), 'others': others.get(cat, [])}
+        label, happening = variant.group(1) if variant else '', False
+        if name in got and rid not in mapped:
+            found = placer(game, T, rid, held)
+            if found is None: continue
+            label, happening = found
+            if not label:
+                warn.append('%s: nothing names what places %s' % (name, game.name(rid)))
+                continue
+        pool = {'label': label, 'units': pools.get(cat, []), 'others': others.get(cat, [])}
+        if happening: pool['happening'] = True    # its tab, if the site lists it: main()
         if not pool['units'] and not pool['others']: warn.append('%s: no units in %s' % (name, cat))
+        cats.setdefault(name, set()).add(cat)
         if name in got:
             got[name]['pools'].append(pool)
             continue
@@ -412,9 +469,16 @@ def main():
     warn = []
     head = {'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
             'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None}
-    for name, key, rows in (('Infestations', 'infestations', infestations(game, T, texts, site, warn)),
+    dens, happened = infestations(game, T, texts, site, warn), happenings(game, T, icons, Pictures(game), site, warn)
+    # a den's pool a happening places names its tab, as the site lists it (Fiendish Takeover's, Intrigue): the card
+    # links to it; not a handcrafted region's (the Colonnade Garden), which the site doesn't list
+    tab_of = {e['key']: e['group'] for e in happened}
+    for e in dens:
+        for p in e['pools']:
+            if p.pop('happening', False) and key_of(p['label']) in tab_of: p['happening'] = tab_of[key_of(p['label'])]
+    for name, key, rows in (('Infestations', 'infestations', dens),
                             ('Landmarks', 'landmarks', landmarks(game, T, icons, site, warn)),
-                            ('Happenings', 'happenings', happenings(game, T, icons, Pictures(game), site, warn))):
+                            ('Happenings', 'happenings', happened)):
         out = os.path.join(site, 'Data', 'GEN', name + '.json')
         with open(out, 'w', encoding='utf-8', newline='\n') as f:
             json.dump({**head, key: rows}, f, indent=1, ensure_ascii=False)
