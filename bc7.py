@@ -2,6 +2,7 @@
 
     rgba = bc7.decode(data, width, height, x, y, w, h)    the w x h pixels at x, y, 4 bytes each
     rgba = bc7.decode_bc1(data, width, height)            a whole BC1 (DXT1, format 131) texture: the event pictures
+    pixels = bc7.block_bc3(data16)                        one BC3 (DXT5, format 151) block: models' textures
 
 Only the 4x4 blocks under the asked area are decoded, so a small icon out of a large atlas is quick. A block is 16
 bytes, least significant bit first; the lowest set bit of its first byte is its mode (0-7). The mode decides how
@@ -122,6 +123,24 @@ def decode_bc1(data, width, height):
                 o = (iy * width + ix) * 4
                 out[o:o + 4] = bytes(pal[bits >> 2 * i & 3])
     return bytes(out)
+
+
+BC3 = 151    # the texture format number of BC3 (DXT5): a model's textures (the files' names say DXT5)
+
+
+def block_bc3(b):
+    """the 16 pixels (r, g, b, a), row by row, of a BC3 block: 8 bytes of alpha (two 8-bit endpoints, 3 bits a
+    pixel: the first greater, six more between; else four between, then 0 and 255), then a BC1 colour block, always
+    its four-colour form"""
+    a0, a1 = b[0], b[1]
+    if a0 > a1: al = [a0, a1] + [((7 - i) * a0 + i * a1) // 7 for i in range(1, 7)]
+    else: al = [a0, a1] + [((5 - i) * a0 + i * a1) // 5 for i in range(1, 5)] + [0, 255]
+    abits = int.from_bytes(b[2:8], 'little')
+    rgb = lambda c: ((c >> 11 & 31) * 255 // 31, (c >> 5 & 63) * 255 // 63, (c & 31) * 255 // 31)
+    x, y = rgb(b[8] | b[9] << 8), rgb(b[10] | b[11] << 8)
+    pal = [x, y, tuple((2 * p + q) // 3 for p, q in zip(x, y)), tuple((p + 2 * q) // 3 for p, q in zip(x, y))]
+    cbits = int.from_bytes(b[12:16], 'little')
+    return [pal[cbits >> 2 * i & 3] + (al[abits >> 3 * i & 7],) for i in range(16)]
 
 
 def decode(data, width, height, x=0, y=0, w=None, h=None):

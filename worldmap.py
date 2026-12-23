@@ -175,6 +175,9 @@ def infestations(game, T, texts, site, warn):
         reward = REWARD.search((names(ent.get('REWARD', {}).get('Rewards Link')) or [''])[0])
         rtier = re.search(r'\d', value(ent.get('REWARD', {}).get('Reward Tier')) or '')
         picture = picture_of.get(re.sub(r'@NAME$', '', name_id or ''))
+        # else one named by its DataStoreTag: the Spawning Shoal's, which modelpic.py rendered from its model
+        tag = (value(f.get('DataStoreTag')) or '').lower()
+        if not picture and os.path.exists(os.path.join(site, 'Icons', 'StructurePics', tag + '.png')): picture = tag
         if not picture: warn.append('%s: no picture' % name)
         number = lambda field, default: int(value(inf.get(field)) or default)
         got[name] = {'key': key_of(name), 'name': name, 'tier': TIERS[('BRONZE', 'SILVER', 'GOLD').index(tier.group(1))],
