@@ -15,11 +15,14 @@ Mods folder; --no-mod (or no mod installed) reads the game alone.
 The output holds links and keys only; names, icons, costs and descriptions stay in the dump and are
 looked up by resid (the resource id in decimal; the dump's "id" is not unique):
 
-    roots       Town Hall I and Throne: the two things a city starts with. name = text id in all.json
+    roots       Town Hall I and Throne, the two things a city starts with (roots()): key (its resid), section (city /
+                throne), name (text id in all.json), icon (Icons/<icon>.png, the game's, which main() writes to
+                UpgradeIcons), income, description, help
     cultures    key (its giver's telemetry name), name (text id), parent culture key for a sub-culture, icon (the giver's
                 Icon: Icons/UnitIcons/<icon>.png); a culture, then its sub-cultures in the game's Display Order
     structures  resid, section (city / fortification / throne / tome), line (row group), th (Town Hall
-                tier it needs), parents (resids or root keys, any of which may be present),
+                tier it needs), parents (resids or root keys, any of which may be present; a province improvement's
+                for a building only one gives the need of: the Affinity Effigies' Monument IVs),
                 cultures (keys that get it; empty for everyone), replaces (generic resids it takes
                 the place of), variant (vampire: a ruler type's own, the Vampire Castle; wizard: what that
                 swaps, the Wizard's Tower), tome (resid of the tome)
@@ -29,31 +32,22 @@ How the game links buildings (checked against the editor's data):
   that other buildings grant in their Structure Properties: those buildings are its parents.
 - Each culture and sub-culture has a City Settings resource (TCityCultureSettingsR) whose
   StructureUpgradeReplacementList swaps a generic building for its own.
-- TPropertyUnlockSettings unlock buildings for a player property: a tome skill, a sub-culture, ...
-- City Core (TCityR) lists the generic buildings a city can build; a generic one missing there is
-  abandoned.
+- TPropertyUnlockSettings unlock buildings for a player property: a culture's or sub-culture's (its giver's Unlock
+  Property), a tome skill's, a ruler's. A tome building needs (Required Side Properties) or is unlocked by a property a
+  tome's skill's sub-skill gives (Side Properties); by id, as each tome has its own "Skill 6 - Player Property".
+- City Core (TCityR) lists the generic buildings a city can build and starts with Town Hall I (Starting Upgrades); a
+  generic one missing there is abandoned, or no city's (an outpost's, a dwelling's). The Global Settings name the Throne.
+- What no player can get (unobtainable()) is left out.
 """
 import argparse, datetime, json, os, re, sys
 
 import aow4diff, acpread, tooltips
 from decode import Decoder
 
-# properties a city has from the start: the two roots of the tree
-ROOTS = {
-    'town_hall_i_town_center': {'props': {'Tier 1 - Town Hall', 'Town Hall Tier 1 - Base City Level - ID'},
-                                'name': 'CITYUPGRADES_STRATEGIC@CITY_PROVINCE_BASE_1@NAME',
-                                'icon': 'ExtraIcons/town_hall_i_town_center'},
-    'throne': {'props': {'Throne City ID', 'Transfer With Throne ID Property'},
-               'name': 'COLONYUPGRADES_STRATEGIC@HQ@NAME', 'icon': 'Text/throne'},
-}
-ROOT_OF = {p: k for k, r in ROOTS.items() for p in r['props']}
-
 # "Tier N - <family>" properties: the row a building sits in
 LINES = [('Gold', 'gold'), ('Mana', 'mana'), ('Research', 'knowledge'), ('Food', 'food'),
          ('Structure Production', 'production'), ('Unit Production', 'draft'), ('Ocean', 'fish'),
          ('Lava', 'lava'), ('City Stability', 'stability'), ('Trade Structure', 'trade')]
-# special city types and one-off sources the tree leaves out
-SKIP_PACKS = re.compile(r'CityDefinition_Strategic_|CityUpgrades_Definitions_(EldritchRealms|ArchonProphecy)|RaceTraits_')
 
 
 def fields(node):
@@ -136,11 +130,39 @@ def income(game, rid):
 def hexid(resid): return '%016X' % (int(resid) & 0xFFFFFFFFFFFFFFFF)
 
 
-def build(game, site):
+def roots(game):
+    """the two things a city starts with, the tree's roots: [{key (its resid), section, rid, props}]. Town Hall I is the
+    Starting Upgrades of the city type that lists the buildings a city can build (City Core; a dwelling's City Core lists
+    none, and starts with its own: the Umbral Dwelling's Rift Towers); the Throne the Global Settings' Throne City Upgrade
+    (Throne Settings), which the throne city has. Its props are what it gives (Structure and Colony Properties) that no
+    other structure does, which a building needing one hangs from: Town Hall Tier 1 - Base City Level - ID; Throne City ID,
+    Transfer With Throne ID Property (not Defense - Walls - Enable Siege, which the walls give too)"""
+    found = {}
+    for r in game.of_class('TCityR'):
+        f = fields(fields(fields(game.node(r)).get('field_8')).get('field_2'))
+        if not refs(f.get('Upgrades')): continue
+        for n, i in refs(f.get('Starting Upgrades')):
+            if i in game.raw: found.setdefault(i, 'city')
+    for r in game.of_class('TGameGlobalSettings'):
+        for n, i in refs(fields(fields(game.node(r)).get('Throne Settings')).get('Throne City Upgrade')):
+            if i in game.raw: found.setdefault(i, 'throne')
+    def given(rid):
+        f = fields(game.node(rid))
+        return names(f.get('Structure Properties')) + names(f.get('Colony Properties'))
+    elsewhere = {p for r in game.of_class('TStructureUpgradeR') if r not in found for p in given(r)}
+    return [{'key': str(int(rid, 16)), 'section': section, 'rid': rid, 'props': {p for p in given(rid) if p not in elsewhere}}
+            for rid, section in found.items()]
+
+
+def build(game, site, off):
+    """the tree; off is unobtainable(): the structures no player can get, which it leaves out"""
     warn = []
+    R = roots(game)
+    ROOT_OF = {p: r['key'] for r in R for p in r['props']}
+    root = {r['section']: r['key'] for r in R}
+    if sorted(r['section'] for r in R) != ['city', 'throne']: warn.append('roots found: %s' % [(r['section'], r['key']) for r in R])
     dump = json.load(open(os.path.join(site, 'Data', 'EN', 'StructureUpgrades.json'), encoding='utf-8-sig'))
-    tomes = json.load(open(os.path.join(site, 'Data', 'EN', 'Tomes.json'), encoding='utf-8-sig'))
-    tome_of = {s['upgrade_slug']: str(t['resid']) for t in tomes for s in t.get('skills', []) if s.get('upgrade_slug')}
+    tomes = {hexid(t['resid']) for t in json.load(open(os.path.join(site, 'Data', 'EN', 'Tomes.json'), encoding='utf-8-sig'))}
 
     # ---- the city buildings the website shows ----
     B = {}
@@ -149,20 +171,21 @@ def build(game, site):
         rid = hexid(e['resid'])
         if rid not in game.raw or game.cls(rid) != 'TStructureUpgradeR':
             warn.append('not in the game or the mod: %s (%s)' % (e['id'], e['resid'])); continue
+        # what no player can get (unobtainable): one needing a property nothing gives (the Hero Cap buildings; what the game
+        # and the mod switch off with an Unreachable property: the Focus Crystals, the Rooms of Recall, the Wood Conjurer) or
+        # nothing builds (the Hut's Forager's Market, the "(Unused)" Hero's Quarters, the Outpost Teleporter); an outpost's
+        # Watch Tower, which an operation builds, and the dwellings' own (Lithorite Walls, Sanctuary Expansions), which
+        # theirs do, no city list offers (City Core, below)
+        if str(e['resid']) in off: continue
         f = fields(game.node(rid))
-        uname = game.name(rid)
-        # outposts aren't cities; the Hero Cap buildings and the Hut's Forager's Market are abandoned
-        # but still in the game
-        if uname.startswith(('Outpost -', '(Unused)', 'Hero Cap -', 'Hut -')) or SKIP_PACKS.search(game.pack[rid]): continue
-        # a property nothing grants: how the game (and the mod) switches a building off
-        if any('Unreachable' in p for p in names(f.get('MustHaveStructureProperties')) + names(f.get('RequiredStructureProperties'))):
-            continue
-        B[rid] = {'resid': str(e['resid']), 'id': e['id'], 'uname': uname, 'pack': game.pack[rid],
+        B[rid] = {'resid': str(e['resid']), 'id': e['id'],
                   'req': names(f.get('RequiredStructureProperties')),
                   'must': names(f.get('MustHaveStructureProperties')),
                   # "<building> - ID" properties are granted as colony properties
                   'gives': names(f.get('Structure Properties')) + names(f.get('Colony Properties')),
                   'side': names(f.get('RequiredSideProperties')),
+                  # by id, as each tome has its own "Skill 6 - Player Property"
+                  'side_ids': [i for n, i in refs(f.get('RequiredSideProperties'))],
                   'requisites': names(f.get('Requisites')),
                   'city_tier': value(f.get('IsCityTierUpgrade')) == 'true',
                   # it needs an Affinity (a hero attribute whose Requisites hold Affinity Requisite): the Wizard's Tower's
@@ -171,13 +194,23 @@ def build(game, site):
                                   for n, i in refs(f.get('RequiredHeroAttributeDefinitionLink')) if i in game.raw),
                   'tags': tags(f.get('Tags')), 'cultures': [], 'replaces': []}
 
-    # ---- unlocks by player property (tome skills, sub-cultures) ----
+    # ---- unlocks by player property (cultures, sub-cultures, a tome's skills, a ruler's), by the property's id ----
     unlocked_by = {}
     for r in game.of_class('TPropertyUnlockSettings'):
         f = fields(game.node(r))
-        prop = (names(f.get('Property')) or [None])[0]
+        prop = ([i for n, i in refs(f.get('Property'))] or [None])[0]
         for n, i in refs(f.get('Structure Upgrades')):
-            if i in B: unlocked_by.setdefault(i, []).append((prop, game.pack[r]))
+            if i in B: unlocked_by.setdefault(i, []).append(prop)
+    # a tome's skills (TGridSkill, whose Group Link is the tome) list sub-skills, whose Side Properties a city building needs
+    # (Required Side Properties: the Convent, Tome of Faith's Skill 6) or is unlocked by
+    tome_of_prop = {}
+    for r in game.of_class('TGridSkill'):
+        f = fields(game.node(r))
+        for n, group in refs(f.get('Group Link')):
+            if group not in game.raw or game.cls(group) != 'TGridSkillGroup': continue
+            for m, sub in refs(f.get('Sub Skills')):
+                if sub not in game.raw: continue
+                for k, p in refs(fields(game.node(sub)).get('Side Properties')): tome_of_prop.setdefault(p, set()).add(group)
 
     # ---- cultures ----
     # a culture's and a sub-culture's giver (TFactionPropertyGiver): its key, the telemetry name (the culture's name
@@ -199,10 +232,12 @@ def build(game, site):
         if parent: culture(parent_of[rid])
         cultures.setdefault(key, {'key': key, 'name': name, 'parent': parent, 'icon': icon, 'rank': sub_rank.get(rid, 0)})
         return key
-    # the player property a sub-culture gives (its Unlock Property), which its own buildings are unlocked by (Primal's
-    # animal temples, which have no City Settings)
-    sub_of_prop = {n.strip(): r for r in game.of_class('TFactionPropertyGiver') if value(fields(game.node(r)).get('Type')) == 'SubCulture'
-                   for n, i in refs(fields(game.node(r)).get('Unlock Property'))}
+    # the player property a culture or sub-culture gives (its giver's Unlock Property), which its own buildings outside its
+    # City Settings are unlocked by (Primal's animal temples, Oathsworn's Paragon Quarters, the Architects' Affinity
+    # Obelisks, the Mercantile Fortified Harbor) or need (Required Side Properties: Cult of Death's Soulvault)
+    giver_of_prop = {i: r for r in game.of_class('TFactionPropertyGiver')
+                     if value(fields(game.node(r)).get('Type')) in ('Culture', 'SubCulture')
+                     for n, i in refs(fields(game.node(r)).get('Unlock Property'))}
     for r in game.of_class('TCityCultureSettingsR'):
         s = fields(fields(game.node(r)).get('Settings'))
         c = refs(s.get('Culture Link'))
@@ -235,26 +270,40 @@ def build(game, site):
             g = fields(it)
             swapped.update(i for n, i in refs(g.get('UpgradeLink')))
             ruler_own.update(i for k, v in g.items() if k.startswith('Replace') for n, i in refs(v))
-    lord_props = {n.strip() for r in game.of_class('TLordTypeTemplate') for n, i in refs(fields(game.node(r)).get('Side Properties'))}
-    ruler_own.update(rid for rid in B if any(p in lord_props for p, pk in unlocked_by.get(rid, [])))
+    lord_props = {i for r in game.of_class('TLordTypeTemplate') for n, i in refs(fields(game.node(r)).get('Side Properties'))}
+    ruler_own.update(rid for rid in B if any(p in lord_props for p in unlocked_by.get(rid, [])))
 
     # ---- what each building belongs to ----
+    # a tome's: one whose skill gives a property it needs or is unlocked by; a culture's or sub-culture's: on its City
+    # Settings (above), else unlocked by what its giver gives
     for rid, b in B.items():
-        props = [p for p, pk in unlocked_by.get(rid, [])] + b['side']
-        tome_pack = re.search(r'/Tome_', b['pack']) or any(re.search(r'/Tome_', pk) for p, pk in unlocked_by.get(rid, []))
-        if tome_pack:
+        props = unlocked_by.get(rid, []) + b['side_ids']
+        of = sorted({g for p in props for g in tome_of_prop.get(p, ())})
+        if of:
             b['section'] = 'tome'
-            b['tome'] = tome_of.get(b['id'])
-            if not b['tome']: warn.append('tome building without a tome in Tomes.json: ' + b['id'])
+            b['tome'] = str(int(of[0], 16))
+            if len(of) > 1: warn.append('a building of more than one tome: %s %s' % (b['id'], of))
+            if of[0] not in tomes: warn.append('tome building whose tome is not in Tomes.json: ' + b['id'])
             continue
-        subs = [culture(sub_of_prop[p]) for p in props if p in sub_of_prop]
-        if subs and not b['cultures']: b['cultures'] = sorted(set(subs))
-        m = re.search(r'/Culture_(\w+)\.rpk', b['pack'])
-        if m and not b['cultures']:
-            if b['city_tier'] and not b['req']: b['skip'] = True; continue    # tier-1 keeps of free cities
-            b['cultures'] = [m.group(1).lower()]
+        if not b['cultures']: b['cultures'] = sorted({culture(giver_of_prop[p]) for p in props if p in giver_of_prop})
+    # else a culture's when what it needs only that culture's buildings give: Shrine of the Wargod, Bastion's Barricade and
+    # Solar Nexus, on City Core's list, need their culture's Town Hall III
+    gives = {}
+    for rid, b in B.items():
+        for p in b['gives']: gives.setdefault(p, []).append(rid)
+    main = lambda k: cultures[k]['parent'] or k
+    for rid, b in B.items():
+        if b.get('section') == 'tome' or b['cultures']: continue
+        for p in b['req'] + b['must']:
+            them = [g for g in gives.get(p, []) if g != rid]
+            got = {k for g in them for k in B[g]['cultures']}
+            if them and all(B[g]['cultures'] for g in them) and len({main(k) for k in got}) == 1:
+                b['cultures'] = sorted(got)
+                break
+    for rid, b in B.items():
+        if b.get('section') == 'tome': continue
         allreq = b['req'] + b['must']
-        if any(p in ROOT_OF and ROOT_OF[p] == 'throne' for p in allreq) or rid in ruler_own:
+        if any(ROOT_OF.get(p) == root.get('throne') for p in allreq if p in ROOT_OF) or rid in ruler_own:
             b['section'] = 'throne'
             b['variant'] = 'vampire' if rid in ruler_own else 'wizard' if rid in swapped else None
         elif b['cultures'] and not b['replaces'] and any(re.match(r'^City Tier \d - .* - ID$', p) for p in allreq):
@@ -265,12 +314,13 @@ def build(game, site):
             b['section'] = 'fortification'
         else:
             b['section'] = 'city'
-    # City Core lists the buildings every city can build; one that is on no culture's or unlock's list
-    # and not there either is abandoned but still in the game (Woodworker, Forester's Guild).
-    # A ruler type brings its own in its own way (the Vampire Castle)
-    core = [r for r in game.of_class('TCityR') if game.name(r) == 'City Core']
-    offered = {i for r in core for n, i in refs(fields(fields(fields(game.node(r)).get('field_8')).get('field_2')).get('Upgrades'))}
-    if not offered: warn.append('City Core lists no buildings: abandoned ones are not left out')
+    # a city type (TCityR) lists the buildings every city of it can build: City Core does, the dwellings' City Cores list
+    # none (their own buildings come by their operations). One that is on no culture's or unlock's list and not there
+    # either is abandoned but still in the game (Woodworker, Forester's Guild), or no city's: an outpost's Watch Tower, a
+    # dwelling's Lithorite Walls, Vision of Promise's shrines, which an event builds. A ruler type brings its own in its
+    # own way (the Vampire Castle)
+    offered = {i for r in game.of_class('TCityR') for n, i in refs(fields(fields(fields(game.node(r)).get('field_8')).get('field_2')).get('Upgrades'))}
+    if not offered: warn.append('no city type lists buildings: abandoned ones are not left out')
     for rid, b in B.items():
         if (offered and rid not in offered and rid not in unlocked_by and not b['cultures']
                 and b.get('section') != 'tome' and rid not in ruler_own):
@@ -281,6 +331,15 @@ def build(game, site):
     gives = {}
     for rid, b in B.items():
         for p in b['gives']: gives.setdefault(p, []).append(rid)
+    # and what a province improvement gives, for a building nothing in the tree gives its need: the Affinity Effigies need a
+    # Monument IV (Architect Monument - Stage 4 - Colony Property: Income). The page leaves them out, as they aren't on it
+    improvement_gives = {}
+    for e in dump:
+        rid = hexid(e['resid'])
+        if not e.get('is_sector_upgrade') or str(e['resid']) in off or rid not in game.raw or game.cls(rid) != 'TStructureUpgradeR': continue
+        f = fields(game.node(rid))
+        for p in names(f.get('Structure Properties')) + names(f.get('Colony Properties')):
+            improvement_gives.setdefault(p, []).append(str(e['resid']))
     def tier_of(p):
         """(N, family) of a "Tier N - <family>" property, else None"""
         m = re.match(r'^"?Tier (\d) - (.+?)"?$', p)
@@ -300,9 +359,10 @@ def build(game, site):
             out = []
             for p in props:
                 if p in ROOT_OF or (th_of(p) is not None) != townhall: continue
-                out += [g for g in gives.get(p, []) if g != rid]
-                if not gives.get(p) and not townhall and not p.endswith('Player Property'):
-                    warn.append('%s needs %r, which no building grants' % (b['id'], p))
+                them = [g for g in gives.get(p, []) if g != rid] or ([] if townhall else improvement_gives.get(p, []))
+                out += them
+                if not them and not townhall and not p.endswith('Player Property'):
+                    warn.append('%s needs %r, which no building or province improvement grants' % (b['id'], p))
             return out
         # of "Tier N - <family>" requirements only the highest N counts: a mod can raise MustHave to
         # tier 2 while Required still says tier 1 (Soul Forge), and then tier 2 is the real gate
@@ -316,7 +376,7 @@ def build(game, site):
         par = (providers(req, False) or providers(must, False)
                or providers(req, True) or providers(must, True)
                or [ROOT_OF[p] for p in b['req'] + b['must'] if p in ROOT_OF]
-               or ['throne' if b['section'] == 'throne' else 'town_hall_i_town_center'])
+               or [root['throne' if b['section'] == 'throne' else 'city']])
         b['parents'] = list(dict.fromkeys(B[p]['resid'] if p in B else p for p in par))
 
     # ---- row groups ----
@@ -346,25 +406,22 @@ def build(game, site):
         for k in ('cultures', 'replaces', 'variant', 'tome'):
             if b.get(k): o[k] = b[k]
         out.append(o)
-    # a root is a structure too ("Town Hall Tier 1 - Base City Level", "Throne City Upgrade"): its income, description and
-    # help text, which the dump leaves out for Town Hall I
-    by_name = {}
-    for rid in game.of_class('TStructureUpgradeR'):
-        f = fields(game.node(rid))
-        by_name.setdefault(msgid(f.get('Screen Name')), (rid, f))
-    roots = []
-    for k, r in ROOTS.items():
-        root = {'key': k, 'name': r['name'], 'icon': r['icon']}
-        if r['name'] in by_name:
-            rid, f = by_name[r['name']]
-            root['income'] = [x for p in ('Structure Properties', 'Colony Properties', 'Sector Properties')
-                              for n, i in refs(f.get(p)) if i in game.raw for x in income(game, i)]
-            for field, key in (('Screen Description', 'description'), ('Help Text', 'help')):
-                if msgid(f.get(field)): root[key] = msgid(f.get(field))
-        roots.append(root)
+    # a root is a structure too ("Town Hall Tier 1 - Base City Level", "Throne City Upgrade"), which the dump leaves out:
+    # its name, icon (its Icon Link, which main() writes to Icons/UpgradeIcons as the dump does the others'), income,
+    # description and help text
+    roots_out = []
+    for r in R:
+        f = fields(game.node(r['rid']))
+        o = {'key': r['key'], 'section': r['section'], 'name': msgid(f.get('Screen Name')),
+             'icon': (refs(f.get('Icon Link')) or [(None, None)])[0][1],
+             'income': [x for p in ('Structure Properties', 'Colony Properties', 'Sector Properties')
+                        for n, i in refs(f.get(p)) if i in game.raw for x in income(game, i)]}
+        for field, key in (('Screen Description', 'description'), ('Help Text', 'help')):
+            if msgid(f.get(field)): o[key] = msgid(f.get(field))
+        roots_out.append(o)
     # a culture, then its sub-cultures in the game's order
     ordered = sorted(cultures.values(), key=lambda c: (c['parent'] or c['key'], c['parent'] is not None, c['rank'], c['key']))
-    return {'roots': roots, 'cultures': [{k: v for k, v in c.items() if k != 'rank'} for c in ordered], 'structures': out}, warn, B
+    return {'roots': roots_out, 'cultures': [{k: v for k, v in c.items() if k != 'rank'} for c in ordered], 'structures': out}, warn, B
 
 
 # what the data doesn't tell, from the maintainer: units no player can get, though a structure still unlocks them
@@ -542,7 +599,8 @@ def main():
     if not site: sys.exit('which website? pass --site or set "site" in config.json')
     acp = None if args.no_mod else args.acp or (aow4diff.mod_acps(cfg) or [None])[0]
     game = Game(cfg, acp)
-    data, warn, B = build(game, site)
+    off = unobtainable(game, site)
+    data, warn, B = build(game, site, off)
     # a culture's icon is the game's, its giver's Icon, in the site's Icons/UnitIcons/<id>.png as the Units menu's
     # sub-culture icons (unitextras.py), written there if it isn't
     game.cfg = cfg
@@ -552,6 +610,11 @@ def main():
         if not (c['icon'] and icons.write([(None, c['icon'])], folder, c['icon'])):
             warn.append('no icon for the culture %s' % c['key'])
             c['icon'] = None
+    # a root's, out of the city structures' library, as Icons/UpgradeIcons/<icon id>.png, the dump's name for the others'
+    icons, folder = GameIcons(game, 'CITYUPGRADES_ICONS'), os.path.join(site, 'Icons', 'UpgradeIcons')
+    for r in data['roots']:
+        if r['icon'] and icons.write([(None, r['icon'])], folder, r['icon']): r['icon'] = 'UpgradeIcons/' + r['icon']
+        else: warn.append('no icon for the root %s' % r['key']); r['icon'] = None
     data = {'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
             'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, **data}
     out = args.out or os.path.join(site, 'Data', 'GEN', 'CityTreeLinks.json')
@@ -566,7 +629,6 @@ def main():
 
     hidden, help_texts, unlocks = structure_extras(game, site)
     traits, skills = trait_units(game, site), skill_units(game, site)
-    off = unobtainable(game, site)
     kinds = improvements(game, site, off)
     pred = os.path.join(os.path.dirname(out), 'StructurePredictions.json')
     with open(pred, 'w', encoding='utf-8', newline='\n') as f:

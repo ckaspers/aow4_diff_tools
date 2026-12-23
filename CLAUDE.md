@@ -120,16 +120,23 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   `MustHaveStructureProperties` are further conditions (mostly a Town Hall tier). Buildings grant
   "Tier N - Gold"-style properties in `Structure Properties`, and "<building> - ID" ones in
   `Colony Properties`. Some property names end in a space: strip them.
-- "Tier 1 - Town Hall" / "Town Hall Tier 1 - …" and "Throne City ID" / "Transfer With Throne ID
-  Property" are granted by no building: they are the two roots (Town Hall I, the Throne).
+- The two roots: Town Hall I is City Core's `Starting Upgrades` (`field_8 / field_2`, beside its `Upgrades` list; a
+  dwelling's City Core lists no upgrades and starts with its own, the Umbral Dwelling's Rift Towers), the Throne the
+  `TGameGlobalSettings`' `Throne Settings / Throne City Upgrade`. What each gives that no other structure does is what a
+  building hangs from them by ("Town Hall Tier 1 - Base City Level - ID"; "Throne City ID", "Transfer With Throne ID
+  Property"). "Tier 1 - Town Hall" is given by nothing; only the abandoned generic Town Hall II needs it.
 - A property nothing grants ("Wizard Tower - Unreachable Player Property") is how a building is
   switched off; mods use it too.
+- Property names are not unique: each tome has its own "Skill 6 - Player Property". Link them by id.
 - Culture swaps: each `TCityCultureSettingsR` (City Settings) has `StructureUpgradeReplacementList`
   (generic → culture building). Cultures with sub-cultures keep the swaps on the sub-culture's
   settings; Mystic keeps them on the culture's. Culture keys come from the faction property giver's
   `TelemetryName` (left out at its default: Industrious), which matches the site's icon names.
-- `TPropertyUnlockSettings` unlocks buildings for a player property: tome skills, sub-cultures
-  (Mystic schools, Oathsworn oaths). Primal's animal sub-cultures have no City Settings, only these.
+- `TPropertyUnlockSettings` unlocks buildings for a player property: a culture's or sub-culture's (its giver's Unlock
+  Property: Mystic schools, Oathsworn oaths, the Architects' Affinity Obelisks and Effigies), tome skills, a ruler's.
+  Primal's animal sub-cultures have no City Settings, only these. Most tome buildings are on City Core's list and
+  need (`RequiredSideProperties`) a property one of the tome's sub-skills gives (`Side Properties`; the skill, a
+  `TGridSkill`, lists them in `Sub Skills` and names the tome, a `TGridSkillGroup`, in `Group Link`).
 - The dump's structure `id` is not unique (Keep, Castle and Commune share one): key by `resid`.
 - What lets cities draft a unit: its `Required Structure Properties`, any one of them (`units_needing`). Structures
   grant them in Colony/Structure Properties, a society trait (`TRaceTrait`, Tidecallers) and a hero skill (Living
@@ -139,9 +146,10 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   already lists; the Silver Seas' Oceanic happenings' outro events (Mating Season: Seamare, Nimu, Kraken...); story
   realm scripts; or nothing. Beast Trainer and Friend of Ogres (`THeroTraitProperty`) grant some but nothing gives them.
   `UNUSED_UNITS` (from the maintainer): units a structure unlocks that no player can get (the Shipyard's Ram Warship).
-- Culture, sub-culture and Throne icons are not in the DUMPALL export. `TGameIconR` points into a
+- Culture, sub-culture and the roots' icons are not in the DUMPALL export. `TGameIconR` points into a
   texture atlas in `Content/Title/Libraries/Icons/*.clb` (KTX/BC7 entries named after the source
-  .png); nothing reads those yet.
+  .png); `ancientwonders.GameIcons` reads them, the GAMEPLAY_ICONS libraries or others by prefix (CITYUPGRADES_ICONS:
+  the city structures', Town Hall I's CityUpgrades_GenericCity_TownCenter and the Throne's CityUpgrades_Throne).
 
 ## Code map
 
@@ -171,13 +179,30 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   place of another, the Elder Vampire's and Vampire Hybrid's Vampire Castle, and what a property a `TLordTypeTemplate`'s
   Side Properties hold unlocks, Vampire Castle - Side Unlock: Desecration Chambers, Laboratory), which makes it a throne
   building and keeps it off the City Core check; wizard is what those lists replace (`swapped`; were the names and the
-  ThronesOfBlood pack). A sub-culture's buildings are those unlocked by its giver's Unlock Property (`sub_of_prop`: a
-  `TFactionPropertyGiver` of Type SubCulture; was a regex on the giver's name and EN.MO's sub-culture texts), its parent
+  ThronesOfBlood pack). A sub-culture's buildings are those unlocked by its giver's Unlock Property (`giver_of_prop`, a
+  `TFactionPropertyGiver` of Type SubCulture or, since later that day, Culture; was a regex on the giver's name and EN.MO's sub-culture texts), its parent
   and order `unitextras.subculture_givers` (the culture's Unlock Settings' Sub Cultures, highest Display Order first;
   imported in `build`, as `unitextras` imports `citytree`), a culture's `icon` its giver's Icon, which `main` writes to
   the site's `Icons/UnitIcons/<id>.png` with `ancientwonders.GameIcons` (was `ICON_ALIAS` and `Icons/Text/<key>.png`).
   A key is the giver's telemetry name (`primal_crocodile`, `oathsworn_wisdom`), its name when that is at its default.
-  Imports the modules above, changes none. `unobtainable` (2026-12-21, the maintainer: "All unobtainable structures should be
+  Later on 2026-12-23 (the maintainer: "Do all six, starting with the left-off buildings") `build` stopped telling by
+  names and packs, the tree the same with and without the mod but for the Affinity Effigies: what no player can get is
+  left out by `unobtainable` (`build`'s `off`; were the name prefixes Outpost, (Unused), Hero Cap, Hut and the
+  Unreachable test); the special city types and one-off sources (`SKIP_PACKS`, by pack) by the City Core check, as no
+  city list offers them (an outpost's Watch Tower, which an operation builds; the dwellings' Lithorite Walls, Volatile
+  Runes, Sanctuary Expansions and Rift Towers; Vision of Promise's shrines, which an event builds), City Core being the
+  city types' (`TCityR`) building lists, only it having one (was the name City Core). That brought the Affinity Effigies
+  in, an Architect city building built again and again once a Monument IV stands, which the ArchonProphecy pack had kept
+  out: its parents are the six Monument IVs (`improvement_gives`: a province improvement gives what nothing in the tree
+  does), which the page leaves out as they aren't on it. A tome building's tome is the one whose skill gives a property
+  it needs or is unlocked by (`tome_of_prop`, by property id; was its pack's name, `/Tome_`, and Tomes.json's
+  upgrade_slug); a culture's building is on its City Settings, else unlocked by or needing its giver's Unlock Property
+  (`giver_of_prop`, cultures and sub-cultures; the Affinity Obelisks, Fortified Harbor, Shrine to the Spirits), else
+  needs what only that culture's buildings give (Shrine of the Wargod, Bastion's Barricade, Solar Nexus: their culture's
+  Town Hall III; was the pack's name, `/Culture_`, and its skip of the Feudal Keep and Nomad Commune, which
+  `unobtainable` holds). The roots are `roots()` (was `ROOTS`, typed): keyed by resid (were `town_hall_i_town_center`
+  and `throne`), with a `section`, their game icons (`Icons/UpgradeIcons/<id>.png`; were upstream's
+  `ExtraIcons/town_hall_i_town_center`, another picture, and `Text/throne`). Imports the modules above, changes none. `unobtainable` (2026-12-21, the maintainer: "All unobtainable structures should be
   excluded", for the site's Search) is {resid: why} of the dump's structures no player can get: one needing a property
   nothing gives in its MustHave, Required or Required Side Properties (named so, `spells.OUT_OF_REACH`: Wizard Tower -
   Unreachable Player Property, the Focus Crystals, Rooms of Recall and Wood Conjurer; or held only by the structures
