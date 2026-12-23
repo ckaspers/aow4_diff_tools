@@ -18,6 +18,10 @@ looked up by resid (the resource id in decimal; the dump's "id" is not unique):
     roots       Town Hall I and Throne, the two things a city starts with (roots()): key (its resid), section (city /
                 throne), name (text id in all.json), icon (Icons/<icon>.png, the game's, which main() writes to
                 UpgradeIcons), income, description, help
+    lines       the city section's rows, the game's upgrade chains (see build's row groups), in the game's order: key,
+                family (the chain's property name: "Tier 1 - Research" is Research), resource (the text icon tag of what
+                the chain's every building yields, null when none is: Ocean, Lava, Trade Structure)
+    affinities  the tome groups' affinities (affinities()): key, empire (the tomes' tag), name (text id)
     cultures    key (its giver's telemetry name), name (text id), parent culture key for a sub-culture, icon (the giver's
                 Icon: Icons/UnitIcons/<icon>.png); a culture, then its sub-cultures in the game's Display Order
     structures  resid, section (city / fortification / throne / tome), line (row group), th (Town Hall
@@ -43,11 +47,6 @@ import argparse, datetime, json, os, re, sys
 
 import aow4diff, acpread, tooltips
 from decode import Decoder
-
-# "Tier N - <family>" properties: the row a building sits in
-LINES = [('Gold', 'gold'), ('Mana', 'mana'), ('Research', 'knowledge'), ('Food', 'food'),
-         ('Structure Production', 'production'), ('Unit Production', 'draft'), ('Ocean', 'fish'),
-         ('Lava', 'lava'), ('City Stability', 'stability'), ('Trade Structure', 'trade')]
 
 
 def fields(node):
@@ -109,8 +108,8 @@ class Game:
         return [r for r in self.raw if self.cls(r) == cls]
 
 
-def income(game, rid):
-    """[[resource, value]] of an income property, values that are not 0"""
+def income(game, rid, ids=False):
+    """[[resource, value]] of an income property, values that are not 0; the resource by its id when ids"""
     out = []
     def walk(n):
         if not n: return
@@ -118,7 +117,8 @@ def income(game, rid):
             f = {l: v for (l, o, v) in n[2]}
             if 'Resource' in f and 'Value' in f and value(f['Value']) not in (None, '0', '0.0'):
                 r = refs(f['Resource'])
-                res = game.name(r[0][1]) if r and r[0][1] in game.raw else (r[0][0] if r else value(f['Resource']))
+                res = ((r[0][1] if ids else game.name(r[0][1])) if r and r[0][1] in game.raw
+                       else (r[0][0] if r else value(f['Resource'])))
                 out.append([res, int(float(value(f['Value'])))])
             for (l, o, v) in n[2]: walk(v)
         elif n[0] == 'l':
@@ -152,6 +152,21 @@ def roots(game):
     elsewhere = {p for r in game.of_class('TStructureUpgradeR') if r not in found for p in given(r)}
     return [{'key': str(int(rid, 16)), 'section': section, 'rid': rid, 'props': {p for p in given(rid) if p not in elsewhere}}
             for rid, section in found.items()]
+
+
+def affinities(game):
+    """the affinities, for the tome buildings' groups, in their Display Order (Order, Chaos, Astral, Nature, Materium,
+    Shadow): [{key (its text icon tag: arcana), empire (the empire one a tome's affinities are written with:
+    empirearcana), name (its Hyperlink - Short text id: "<arcana></arcana> [hyperlink,GLOBAL.AstralConcept]Astral...")}].
+    An affinity is a THeroAttributeDefinition whose Requisites hold Affinity Requisite"""
+    out = []
+    for r in game.of_class('THeroAttributeDefinition'):
+        f = fields(game.node(r))
+        if 'Affinity Requisite' not in names(f.get('Requisites')): continue
+        tag = lambda k: next((value(fields(game.node(i)).get('field_3')) for n, i in refs(f.get(k)) if i in game.raw), None)
+        out.append((float(value(f.get('Display Order')) or 0), {'key': tag('Regular TML Icon Link'), 'empire': tag('Empire TML Icon Link'),
+                                                                'name': msgid(f.get('Hyperlink - Short'))}))
+    return [a for o, a in sorted(out, key=lambda x: x[0])]
 
 
 def build(game, site, off):
@@ -319,7 +334,9 @@ def build(game, site, off):
     # either is abandoned but still in the game (Woodworker, Forester's Guild), or no city's: an outpost's Watch Tower, a
     # dwelling's Lithorite Walls, Vision of Promise's shrines, which an event builds. A ruler type brings its own in its
     # own way (the Vampire Castle)
-    offered = {i for r in game.of_class('TCityR') for n, i in refs(fields(fields(fields(game.node(r)).get('field_8')).get('field_2')).get('Upgrades'))}
+    listed = [i for r in game.of_class('TCityR') for n, i in refs(fields(fields(fields(game.node(r)).get('field_8')).get('field_2')).get('Upgrades'))]
+    offered, core_at = set(listed), {}
+    for n, i in enumerate(listed): core_at.setdefault(i, n)
     if not offered: warn.append('no city type lists buildings: abandoned ones are not left out')
     for rid, b in B.items():
         if (offered and rid not in offered and rid not in unlocked_by and not b['cultures']
@@ -380,16 +397,53 @@ def build(game, site, off):
         b['parents'] = list(dict.fromkeys(B[p]['resid'] if p in B else p for p in par))
 
     # ---- row groups ----
-    def line_of(b):
+    # a city building's row is the upgrade chain ("Tier N - <family>": Tier 1 - Gold, Tier 2 - Gold) it gives, else the
+    # one it needs; the Town Hall chain is the Town Hall tier it needs (th). A building starting two chains (the Workshop:
+    # Structure Production and Unit Production) is in the one whose resource it yields most. A chain's key is the
+    # resource every building giving it yields, by that resource's text icon tag (gold, structureprod, unitprod,
+    # happiness), else its family's (ocean, lava, trade_structure); lines lists them in the resources' Display Order,
+    # then the others where City Core lists their first building (Ocean, Lava, Trade)
+    def chains(props): return list(dict.fromkeys(tier_of(p)[1] for p in props if tier_of(p) and th_of(p) is None))
+    yields = {}
+    def yield_of(rid):
+        """{resource id: income} of a building"""
+        if rid not in yields:
+            f, got = fields(game.node(rid)), {}
+            for k in ('Structure Properties', 'Colony Properties', 'Sector Properties'):
+                for n, i in refs(f.get(k)):
+                    if i not in game.raw: continue
+                    for res, v in income(game, i, ids=True):
+                        if v > 0: got[res] = got.get(res, 0) + v
+            yields[rid] = got
+        return yields[rid]
+    members = {}
+    for rid, b in B.items():
+        if b['section'] == 'city' and not b['city_tier']:
+            for c in chains(b['gives']): members.setdefault(c, []).append(rid)
+    chain_res = {}
+    for c, rids in members.items():
+        common = set.intersection(*(set(yield_of(r)) for r in rids))
+        chain_res[c] = common.pop() if len(common) == 1 else None
+    def resource(res):
+        """(text icon tag, Display Order) of an income resource"""
+        f = fields(game.node(res))
+        tag = next((value(fields(game.node(i)).get('field_3')) for n, i in refs(f.get('TML Icon Link')) if i in game.raw), None)
+        return tag, float(value(f.get('Display Order')) or 0)
+    key_of = {c: (resource(r)[0] if r else None) or snake(c) for c, r in chain_res.items()}
+    for k in {k for k in key_of.values() if list(key_of.values()).count(k) > 1}:
+        warn.append('two rows would be %s: %s' % (k, [c for c in key_of if key_of[c] == k]))
+    first = lambda c: min((core_at[r] for r in members[c] if r in core_at), default=len(core_at))
+    order = sorted(members, key=lambda c: (0, resource(chain_res[c])[1], first(c)) if chain_res[c] else (1, first(c)))
+    lines = [{'key': key_of[c], 'family': c, 'resource': resource(chain_res[c])[0] if chain_res[c] else None} for c in order]
+    def line_of(rid, b):
         if b['city_tier']: return 'townhall'
         if b['section'] == 'throne':
             return 'affinity' if b['affinity'] else 'tower'
         if b['section'] != 'city': return b['section']
-        fam = [m.group(1) for p in b['gives'] + b['req'] for m in [re.match(r'^Tier \d - (.+)$', p)] if m]
-        for f, l in LINES:
-            if f in fam: return l
-        return None
-    for b in B.values(): b['line'] = line_of(b)
+        own = [c for c in chains(b['gives']) or chains(b['req'] + b['must']) if c in key_of]
+        if not own: return None
+        return key_of[max(own, key=lambda c: yield_of(rid).get(chain_res[c], 0))]
+    for rid, b in B.items(): b['line'] = line_of(rid, b)
     by_resid = {b['resid']: b for b in B.values()}
     for _ in range(4):
         for b in B.values():
@@ -421,7 +475,7 @@ def build(game, site, off):
         roots_out.append(o)
     # a culture, then its sub-cultures in the game's order
     ordered = sorted(cultures.values(), key=lambda c: (c['parent'] or c['key'], c['parent'] is not None, c['rank'], c['key']))
-    return {'roots': roots_out, 'cultures': [{k: v for k, v in c.items() if k != 'rank'} for c in ordered], 'structures': out}, warn, B
+    return {'roots': roots_out, 'lines': lines, 'affinities': affinities(game), 'cultures': [{k: v for k, v in c.items() if k != 'rank'} for c in ordered], 'structures': out}, warn, B
 
 
 # what the data doesn't tell, from the maintainer: units no player can get, though a structure still unlocks them

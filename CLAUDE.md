@@ -202,7 +202,18 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   Town Hall III; was the pack's name, `/Culture_`, and its skip of the Feudal Keep and Nomad Commune, which
   `unobtainable` holds). The roots are `roots()` (was `ROOTS`, typed): keyed by resid (were `town_hall_i_town_center`
   and `throne`), with a `section`, their game icons (`Icons/UpgradeIcons/<id>.png`; were upstream's
-  `ExtraIcons/town_hall_i_town_center`, another picture, and `Text/throne`). Imports the modules above, changes none. `unobtainable` (2026-12-21, the maintainer: "All unobtainable structures should be
+  `ExtraIcons/town_hall_i_town_center`, another picture, and `Text/throne`). A city building's row (`line`) is the
+  upgrade chain it gives ("Tier N - <family>"), else the one it needs, the Town Hall chain being the tier it needs;
+  starting two (the Workshop and its culture versions: Structure and Unit Production) it is in the one whose resource
+  it yields most (+10 Production over +5 Draft). A chain is keyed by the resource every building giving it yields, that
+  `TIncomeResourceDefinition`'s text icon tag (its TML Icon Link, a `TGCNoesisTMLIconTag`'s field_3: food,
+  structureprod, unitprod, gold, mana, knowledge, happiness), else by its family (ocean, lava, trade_structure); `lines`
+  lists them in the resources' Display Order, then the others where City Core's list has their first building (the
+  maintainer chose the game's order, 2026-12-23; was `LINES`, typed, and the keys production, draft, stability, fish,
+  trade). `affinities` (`affinities()`) are the six affinity definitions (`THeroAttributeDefinition` with Affinity
+  Requisite) in their Display Order with their Regular and Empire TML tags (arcana, empirearcana) and Hyperlink - Short
+  text id ("<arcana></arcana> [hyperlink,GLOBAL.AstralConcept]Astral[/hyperlink]"), whose word the page's tome groups
+  show (was typed). No building moved rows, with or without the mod. Imports the modules above, changes none. `unobtainable` (2026-12-21, the maintainer: "All unobtainable structures should be
   excluded", for the site's Search) is {resid: why} of the dump's structures no player can get: one needing a property
   nothing gives in its MustHave, Required or Required Side Properties (named so, `spells.OUT_OF_REACH`: Wizard Tower -
   Unreachable Player Property, the Focus Crystals, Rooms of Recall and Wood Conjurer; or held only by the structures
