@@ -126,7 +126,10 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   building hangs from them by ("Town Hall Tier 1 - Base City Level - ID"; "Throne City ID", "Transfer With Throne ID
   Property"). "Tier 1 - Town Hall" is given by nothing; only the abandoned generic Town Hall II needs it.
 - A property nothing grants ("Wizard Tower - Unreachable Player Property") is how a building is
-  switched off; mods use it too.
+  switched off; mods use it too. A building may hold it in `ForbiddenStructureProperties`, which grants nothing.
+- Town halls are the City Tier Upgrades (`IsCityTierUpgrade`, Town Hall I too), each with a `Worldmap.Tier.T<N>` tag.
+  An upgrade chain's links are sometimes "<building> - ID" properties, not "Tier N - X" ones (Tavern -> Bathhouse,
+  the Trade Post's line).
 - Property names are not unique: each tome has its own "Skill 6 - Player Property". Link them by id.
 - Culture swaps: each `TCityCultureSettingsR` (City Settings) has `StructureUpgradeReplacementList`
   (generic → culture building). Cultures with sub-cultures keep the swaps on the sub-culture's
@@ -141,7 +144,9 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
 - What lets cities draft a unit: its `Required Structure Properties`, any one of them (`units_needing`). Structures
   grant them in Colony/Structure Properties, a society trait (`TRaceTrait`, Tidecallers) and a hero skill (Living
   Spider Nest, Rosebound Noble) in Side Properties, an artifact (`TTokenDefinition`) in Properties. What a Town Hall or
-  the Throne grants is every city's: Tier 1 - Unit Production (the culture's units) and the walls' siege towers.
+  the Throne grants is every city's: Tier 1 - Unit Production (the culture's units) and the walls' siege towers
+  (`every_city`: the City Tier Upgrades, `IsCityTierUpgrade`, and the roots; until 2026-12-23 the structures named Town
+  Hall... or Throne City..., which left out the cultures' own town halls; no unit needs what only those give).
   Checked against all 171 such properties (raw search): the rest come from tomes, landmarks and wonders, which the site
   already lists; the Silver Seas' Oceanic happenings' outro events (Mating Season: Seamare, Nimu, Kraken...); story
   realm scripts; or nothing. Beast Trainer and Friend of Ogres (`THeroTraitProperty`) grant some but nothing gives them.
@@ -205,21 +210,41 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   `unobtainable` holds). The roots are `roots()` (was `ROOTS`, typed): keyed by resid (were `town_hall_i_town_center`
   and `throne`), with a `section`, their game icons (`Icons/UpgradeIcons/<id>.png`; were upstream's
   `ExtraIcons/town_hall_i_town_center`, another picture, and `Text/throne`). A city building's row (`line`) is the
-  upgrade chain it gives ("Tier N - <family>"), else the one it needs, the Town Hall chain being the tier it needs;
+  upgrade chain it gives a step of, else the one it needs a step of, the Town Hall chain being the tier it needs;
   starting two (the Workshop and its culture versions: Structure and Unit Production) it is in the one whose resource
-  it yields most (+10 Production over +5 Draft). A chain is keyed by the resource every building giving it yields, that
+  it yields most (+10 Production over +5 Draft). A chain is keyed by the resource every building of it yields, that
   `TIncomeResourceDefinition`'s text icon tag (its TML Icon Link, a `TGCNoesisTMLIconTag`'s field_3: food,
-  structureprod, unitprod, gold, mana, knowledge, happiness), else by its family (ocean, lava, trade_structure); `lines`
-  lists them in the resources' Display Order, then the others where City Core's list has their first building (the
-  maintainer chose the game's order, 2026-12-23; was `LINES`, typed, and the keys production, draft, stability, fish,
-  trade). `affinities` (`affinities()`) are the six affinity definitions (`THeroAttributeDefinition` with Affinity
+  structureprod, unitprod, gold, mana, knowledge, happiness), else by the `Economy.StructureType.` tag all its buildings
+  have that the fewest buildings have (coastal, lava, trade_route_upgrade); `lines` lists them in the resources' Display
+  Order, with the resource's Name text id (`name`, the page's label for a row it has no word for), then the others where
+  City Core's list has their first building (the maintainer chose the game's order, 2026-12-23; was `LINES`, typed, and
+  the keys production, draft, stability, fish, trade).
+  Also on 2026-12-23 (the maintainer: "Let's handle #2", the City Tree's last name rules) `build` reads no property's
+  name, the output the same with and without the mod but for two row keys (ocean and trade_structure became coastal and
+  trade_route_upgrade, the page's labels kept): a town hall is a City Tier Upgrade (`IsCityTierUpgrade`; Town Hall I, the
+  city root, has it too), its tier its `Worldmap.Tier.T<N>` tag (`halls`); a property only town halls give marks a town
+  hall tier, the lowest of its givers' (`hall_tier`, `th_of`; was three name patterns, "Tier N - Town Hall", "Town Hall
+  Tier N - Base City Level - ID", "City Tier N - ... - ID", the last missing Mage's Plaza's quoted name, which only the
+  Mystic Spire needs, no change since); a culture's building on its own town hall (Shrine of the Wargod) is one needing
+  a town hall property only its culture's town halls give (`own_hall`; was the "City Tier" pattern); a fortification has
+  the game's Defense tag (`Economy.ResourceType.Defense`; was also "Defense Structure" given or Fortification Building
+  Requisite, which every one of them has). An upgrade chain's steps (`steps`) are the properties a city building (no
+  town hall) gives that another needs, two steps one chain when a building giving the one needs the other (`chain`;
+  were the "Tier N - <family>" names): the Stability and Trade chains go by "<building> - ID" properties (City Stability
+  - Tavern - ID, Trade - T1 - Trade Post - ID), their "Tier N" ones needed by nothing. A chain's buildings (`members`,
+  whose shared yield keys it) are those giving a step and those needing one that give none: counting only the givers,
+  the Trade chain's Post, Quarters and Bazaar all yield Gold and took its key. Of a building's requirements one that
+  another brings counts not (`brings`: what every building giving it needs, through what those need; was the highest
+  "Tier N" of a family; Soul Forge's MustHave Tier 2 over its Required Tier 1). The no-parent warning's skip of
+  "... Player Property" names went: it skipped nothing. `affinities` (`affinities()`) are the six affinity definitions (`THeroAttributeDefinition` with Affinity
   Requisite) in their Display Order with their Regular and Empire TML tags (arcana, empirearcana) and Hyperlink - Short
   text id ("<arcana></arcana> [hyperlink,GLOBAL.AstralConcept]Astral[/hyperlink]"), whose word the page's tome groups
   show (was typed). No building moved rows, with or without the mod. Imports the modules above, changes none. `unobtainable` (2026-12-21, the maintainer: "All unobtainable structures should be
   excluded", for the site's Search) is {resid: why} of the dump's structures no player can get: one needing a property
-  nothing gives in its MustHave, Required or Required Side Properties (named so, `spells.OUT_OF_REACH`: Wizard Tower -
-  Unreachable Player Property, the Focus Crystals, Rooms of Recall and Wood Conjurer; or held only by the structures
-  needing it, `spells.holders`: Hero Cap Structure Unlock - Player Property), and a structure no resource names, as
+  nothing gives in its MustHave, Required or Required Side Properties (held only by the structures needing or forbidding
+  it, `spells.holders`: Hero Cap Structure Unlock - Player Property; Wizard Tower - Unreachable Player Property, the Focus
+  Crystals, Rooms of Recall and Wood Conjurer, which the (Unused) Hero's Quarters holds in its ForbiddenStructureProperties;
+  until 2026-12-23 that one went by its name, `spells.OUT_OF_REACH`, which spells.py still uses), and a structure no resource names, as
   the game offers city buildings by lists (City Core, City Settings, unlocks, a dwelling's City Core, operations, events)
   and province improvements by an unlock (`TPropertyUnlockSettings`, which every one a player builds has): the
   Woodworker, Forester's Guild, Forager's Market, (Unused) Hero's Quarters, Eldritch Walls, Outpost - Teleporter (its

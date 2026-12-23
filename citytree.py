@@ -19,8 +19,8 @@ looked up by resid (the resource id in decimal; the dump's "id" is not unique):
                 throne), name (text id in all.json), icon (Icons/<icon>.png, the game's, which main() writes to
                 UpgradeIcons), income, description, help
     lines       the city section's rows, the game's upgrade chains (see build's row groups), in the game's order: key,
-                family (the chain's property name: "Tier 1 - Research" is Research), resource (the text icon tag of what
-                the chain's every building yields, null when none is: Ocean, Lava, Trade Structure)
+                resource (the text icon tag of what the chain's every building yields, null when none is: Ocean, Lava,
+                Trade) and name (that resource's Name, a text id)
     affinities  the tome groups' affinities (affinities()): key, empire (the tomes' tag), name (text id)
     cultures    key (its giver's telemetry name), name (text id), parent culture key for a sub-culture, icon (the giver's
                 Icon: Icons/UnitIcons/<icon>.png); a culture, then its sub-cultures in the game's Display Order
@@ -41,9 +41,13 @@ How the game links buildings (checked against the editor's data):
   tome's skill's sub-skill gives (Side Properties); by id, as each tome has its own "Skill 6 - Player Property".
 - City Core (TCityR) lists the generic buildings a city can build and starts with Town Hall I (Starting Upgrades); a
   generic one missing there is abandoned, or no city's (an outpost's, a dwelling's). The Global Settings name the Throne.
+- A town hall is a City Tier Upgrade (IsCityTierUpgrade) of a Worldmap.Tier; what only town halls give marks a Town
+  Hall tier. A fortification has the Defense tag (Economy.ResourceType.Defense). Upgrade chains are found by these
+  links too; no property's name is read.
 - What no player can get (unobtainable()) is left out.
 """
 import argparse, datetime, json, os, re, sys
+from collections import Counter
 
 import aow4diff, acpread, tooltips
 from decode import Decoder
@@ -315,17 +319,41 @@ def build(game, site, off):
             if them and all(B[g]['cultures'] for g in them) and len({main(k) for k in got}) == 1:
                 b['cultures'] = sorted(got)
                 break
+    # ---- town halls ----
+    # a town hall is a City Tier Upgrade (IsCityTierUpgrade: Town Hall I, the root, and each culture's Town Hall II to IV),
+    # its tier its Worldmap.Tier tag. A property only town halls give marks the town hall tier a building needs, the lowest
+    # of theirs (th_of): Tier 2 - Town Hall, Town Hall Tier 3 - Base City Level - ID, a culture's own City Tier 3 - Feudal
+    # Base City Level - Citadel - ID
+    def tier_tag(ts): return min((int(m.group(1)) for t in ts for m in [re.match(r'Worldmap\.Tier\.T(\d+)$', t)] if m), default=None)
+    halls = {rid: tier_tag(b['tags']) for rid, b in B.items() if b['city_tier']}
+    for r in R:
+        f = fields(game.node(r['rid']))
+        if value(f.get('IsCityTierUpgrade')) == 'true': halls[r['rid']] = tier_tag(tags(f.get('Tags')))
+    for rid, t in halls.items():
+        if t is None: warn.append('a town hall without a Worldmap.Tier tag: %s' % game.name(rid))
+    hall_gives = {}
+    for rid in halls:
+        f = fields(game.node(rid))
+        for p in names(f.get('Structure Properties')) + names(f.get('Colony Properties')): hall_gives.setdefault(p, set()).add(rid)
+    hall_tier = {p: min(halls[g] for g in gs) for p, gs in hall_gives.items()
+                 if all(halls[g] for g in gs) and all(g in halls for g in gives.get(p, ()))}
+    th_of = hall_tier.get
+    mine = lambda b: {main(k) for k in b['cultures']}
+    def own_hall(p, b):
+        """p marks a town hall only b's culture builds (City Tier 3 - Barbarian Base City Level - Halls of War - ID)"""
+        return th_of(p) is not None and all(g in B and B[g]['cultures'] and mine(B[g]) <= mine(b) for g in hall_gives[p])
+
     for rid, b in B.items():
         if b.get('section') == 'tome': continue
         allreq = b['req'] + b['must']
         if any(ROOT_OF.get(p) == root.get('throne') for p in allreq if p in ROOT_OF) or rid in ruler_own:
             b['section'] = 'throne'
             b['variant'] = 'vampire' if rid in ruler_own else 'wizard' if rid in swapped else None
-        elif b['cultures'] and not b['replaces'] and any(re.match(r'^City Tier \d - .* - ID$', p) for p in allreq):
+        elif b['cultures'] and not b['replaces'] and any(own_hall(p, b) for p in allreq):
             # a culture's own building on its town hall (Shrine of the Wargod), even when it defends
             b['section'] = 'city'
-        elif ('Defense Structure' in b['gives'] or 'Fortification Building Requisite' in b['requisites']
-              or any(t.startswith('Economy.ResourceType.Defense') for t in b['tags'])):
+        elif any(t.startswith('Economy.ResourceType.Defense') for t in b['tags']):
+            # the game's Defense tag: the walls, towers and nests (each also needs Fortification Building Requisite)
             b['section'] = 'fortification'
         else:
             b['section'] = 'city'
@@ -357,19 +385,21 @@ def build(game, site, off):
         if not e.get('is_sector_upgrade') or str(e['resid']) in off or rid not in game.raw or game.cls(rid) != 'TStructureUpgradeR': continue
         f = fields(game.node(rid))
         improvement_gives.update(names(f.get('Structure Properties')) + names(f.get('Colony Properties')))
-    def tier_of(p):
-        """(N, family) of a "Tier N - <family>" property, else None"""
-        m = re.match(r'^"?Tier (\d) - (.+?)"?$', p)
-        return (int(m.group(1)), m.group(2)) if m else None
-    def th_of(p):
-        m = (re.match(r'^Tier (\d) - Town Hall$', p) or re.match(r'^Town Hall Tier (\d) - Base City Level - ID$', p)
-             or re.match(r'^City Tier (\d) - .* - ID$', p))
-        return int(m.group(1)) if m else None
+    brought = {}
+    def brings(q):
+        """the properties every building giving q needs, directly or through what those bring in turn"""
+        if q not in brought:
+            brought[q] = set()      # a loop brings nothing more
+            sets = []
+            for g in gives.get(q, ()):
+                need = set(B[g]['req'] + B[g]['must'])
+                for p in list(need): need |= brings(p)
+                sets.append(need)
+            brought[q] = set.intersection(*sets) if sets else set()
+        return brought[q]
     for rid, b in B.items():
         tiers = [th_of(p) for p in b['req'] + b['must'] if th_of(p)]
-        if b['city_tier']:
-            t = [int(x[-1]) for x in b['tags'] if re.match(r'Worldmap\.Tier\.T\d$', x)]
-            tiers += t
+        if halls.get(rid): tiers.append(halls[rid])
         b['th'] = max(tiers) if tiers else None
         if b['section'] == 'tome': b['parents'] = []; continue
         def providers(props, townhall):
@@ -378,16 +408,13 @@ def build(game, site, off):
                 if p in ROOT_OF or (th_of(p) is not None) != townhall: continue
                 them = [g for g in gives.get(p, []) if g != rid]
                 out += them
-                if not them and not townhall and p not in improvement_gives and not p.endswith('Player Property'):
+                if not them and not townhall and p not in improvement_gives:
                     warn.append('%s needs %r, which no building or province improvement grants' % (b['id'], p))
             return out
-        # of "Tier N - <family>" requirements only the highest N counts: a mod can raise MustHave to
-        # tier 2 while Required still says tier 1 (Soul Forge), and then tier 2 is the real gate
-        top = {}
-        for p in b['req'] + b['must']:
-            t = tier_of(p)
-            if t: top[t[1]] = max(top.get(t[1], 0), t[0])
-        def gate(props): return [p for p in props if not tier_of(p) or tier_of(p)[0] == top[tier_of(p)[1]]]
+        # a requirement another one brings counts not: a mod can raise MustHave to Tier 2 - X while Required still says
+        # Tier 1 - X (Soul Forge), and every building giving Tier 2 - X needs Tier 1 - X, so Tier 2 is the real gate
+        both = b['req'] + b['must']
+        def gate(props): return [p for p in props if not any(q != p and p in brings(q) for q in both)]
         req, must = gate(b['req']), gate(b['must'])
         # the building it upgrades from, else what it needs besides; town halls only when that is all
         par = (providers(req, False) or providers(must, False)
@@ -397,13 +424,29 @@ def build(game, site, off):
         b['parents'] = list(dict.fromkeys(B[p]['resid'] if p in B else p for p in par))
 
     # ---- row groups ----
-    # a city building's row is the upgrade chain ("Tier N - <family>": Tier 1 - Gold, Tier 2 - Gold) it gives, else the
-    # one it needs; the Town Hall chain is the Town Hall tier it needs (th). A building starting two chains (the Workshop:
-    # Structure Production and Unit Production) is in the one whose resource it yields most. A chain's key is the
-    # resource every building giving it yields, by that resource's text icon tag (gold, structureprod, unitprod,
-    # happiness), else its family's (ocean, lava, trade_structure); lines lists them in the resources' Display Order,
-    # then the others where City Core lists their first building (Ocean, Lava, Trade)
-    def chains(props): return list(dict.fromkeys(tier_of(p)[1] for p in props if tier_of(p) and th_of(p) is None))
+    # a city building's row is the upgrade chain it is on, found by the game's links, not by names: a step of a chain is a
+    # property a city building (no town hall) gives that another building needs, and two steps are one chain when a
+    # building giving the one needs the other (the Market gives Tier 1 - Gold, which the Bank needs, giving Tier 2 - Gold;
+    # the Tavern gives City Stability - Tavern - ID, which the Bathhouse needs). A building's chain is that of a step it
+    # gives, else of one it needs (the last of a chain, whose own property nothing needs: the Mages' Guild); the Town Hall
+    # chain is the Town Hall tier it needs (th). A building starting two chains (the Workshop: Tier 1 - Structure Production
+    # and Tier 1 - Unit Production) is in the one whose resource it yields most. A chain's key is the resource every
+    # building of it yields, by that resource's text icon tag (gold, structureprod, unitprod, happiness), else
+    # the structure type tag they all have that the fewest buildings have (Coastal, Lava, TradeRouteUpgrade: coastal,
+    # lava, trade_route_upgrade); lines lists them in the resources' Display Order, then the others where City Core lists
+    # their first building (Ocean, Lava, Trade)
+    makes = lambda g: g in B and B[g]['section'] == 'city' and not B[g]['city_tier']
+    steps = {p for b in B.values() for p in b['req'] + b['must'] if any(makes(g) for g in gives.get(p, ()))}
+    joined = {p: p for p in steps}
+    def chain(p):
+        while joined[p] != p: p = joined[p]
+        return p
+    for q in sorted(steps):
+        for g in gives[q]:
+            if not makes(g): continue
+            for p in B[g]['req'] + B[g]['must']:
+                if p in steps and chain(p) != chain(q): joined[chain(p)] = chain(q)
+    def chains(props): return list(dict.fromkeys(chain(p) for p in props if p in steps))
     yields = {}
     def yield_of(rid):
         """{resource id: income} of a building"""
@@ -416,25 +459,39 @@ def build(game, site, off):
                         if v > 0: got[res] = got.get(res, 0) + v
             yields[rid] = got
         return yields[rid]
+    # a chain's buildings: those giving a step of it, and those needing one that give none (the Mages' Guild, the Trade
+    # Post's Diplomatic Embassy)
     members = {}
     for rid, b in B.items():
-        if b['section'] == 'city' and not b['city_tier']:
-            for c in chains(b['gives']): members.setdefault(c, []).append(rid)
+        if makes(rid):
+            for c in chains(b['gives']) or chains(b['req'] + b['must']): members.setdefault(c, []).append(rid)
     chain_res = {}
     for c, rids in members.items():
         common = set.intersection(*(set(yield_of(r)) for r in rids))
         chain_res[c] = common.pop() if len(common) == 1 else None
     def resource(res):
-        """(text icon tag, Display Order) of an income resource"""
+        """(text icon tag, Display Order, name: its Name's text id) of an income resource"""
         f = fields(game.node(res))
         tag = next((value(fields(game.node(i)).get('field_3')) for n, i in refs(f.get('TML Icon Link')) if i in game.raw), None)
-        return tag, float(value(f.get('Display Order')) or 0)
-    key_of = {c: (resource(r)[0] if r else None) or snake(c) for c, r in chain_res.items()}
+        return tag, float(value(f.get('Display Order')) or 0), msgid(fields(f.get('Name')).get('Localized String'))
+    many = Counter(t for b in B.values() for t in b['tags'])
+    def kind(c):
+        """the structure type tag every building of the chain has that the fewest buildings have, as a key"""
+        common = set.intersection(*({t for t in B[r]['tags'] if t.startswith('Economy.StructureType.')} for r in members[c]))
+        t = min(common, key=lambda t: (many[t], t), default=None)
+        return t and re.sub(r'(?<=[a-z])(?=[A-Z])', '_', t.rsplit('.', 1)[1]).lower()
+    key_of = {}
+    for c, r in chain_res.items():
+        key_of[c] = (resource(r)[0] if r else None) or kind(c)
+        if not key_of[c]:
+            key_of[c] = 'row_' + B[members[c][0]]['id']
+            warn.append('a row with no resource or structure type of its own: %s' % [B[m]['id'] for m in members[c]])
     for k in {k for k in key_of.values() if list(key_of.values()).count(k) > 1}:
         warn.append('two rows would be %s: %s' % (k, [c for c in key_of if key_of[c] == k]))
     first = lambda c: min((core_at[r] for r in members[c] if r in core_at), default=len(core_at))
     order = sorted(members, key=lambda c: (0, resource(chain_res[c])[1], first(c)) if chain_res[c] else (1, first(c)))
-    lines = [{'key': key_of[c], 'family': c, 'resource': resource(chain_res[c])[0] if chain_res[c] else None} for c in order]
+    lines = [{'key': key_of[c], 'resource': resource(chain_res[c])[0] if chain_res[c] else None,
+              'name': resource(chain_res[c])[2] if chain_res[c] else None} for c in order]
     def line_of(rid, b):
         if b['city_tier']: return 'townhall'
         if b['section'] == 'throne':
@@ -506,9 +563,11 @@ def units_of(props, needed_by):
 
 
 def every_city(game):
-    """the properties every city has from its Town Hall or Throne: Tier 1 - Unit Production (the culture's units) and the
-    walls' siege towers, no unlock"""
-    return {i for r in game.of_class('TStructureUpgradeR') if re.match(r'Town Hall|Throne City', game.name(r))
+    """the properties every city has from its town halls (City Tier Upgrades, IsCityTierUpgrade: Town Hall I to IV and the
+    cultures' own) or the Throne (roots()): Tier 1 - Unit Production (the culture's units) and the walls' siege towers, no
+    unlock"""
+    halls = [r for r in game.of_class('TStructureUpgradeR') if value(fields(game.node(r)).get('IsCityTierUpgrade')) == 'true']
+    return {i for r in halls + [r['rid'] for r in roots(game)]
             for k in ('Colony Properties', 'Structure Properties') for n, i in refs(fields(game.node(r)).get(k))}
 
 
@@ -541,9 +600,10 @@ def unobtainable(game, site):
     """{resid: why} of the dump's structures no player can get (2026-12-21, the maintainer: "All unobtainable structures
     should be excluded"), which the site's Search leaves out:
     - one needing a property nothing gives, in its MustHave, Required or Required Side Properties: what only the
-      structures needing it hold ("Hero Cap Structure Unlock - Player Property": the Hero Cap buildings), or one named so
-      (`Wizard Tower - Unreachable Player Property`, how the game and the mod switch a building off: the Focus Crystals, the
-      Rooms of Recall, the Wood Conjurer)
+      structures needing or forbidding it hold ("Hero Cap Structure Unlock - Player Property": the Hero Cap buildings;
+      "Wizard Tower - Unreachable Player Property", how the game and the mod switch a building off: the Focus Crystals,
+      the Rooms of Recall, the Wood Conjurer, which the "(Unused)" Hero's Quarters forbids). The property's name is not
+      read
     - a structure nothing names: the game offers city buildings by lists (City Core, a culture's City Settings, an unlock,
       a dwelling's City Core, an operation, an event) and province improvements by an unlock (TPropertyUnlockSettings),
       so one on none is no longer built (Woodworker, Forester's Guild, the Outpost Teleporter, whose operation builds the
@@ -553,16 +613,17 @@ def unobtainable(game, site):
     - one of UNOBTAINABLE, the maintainer's, which the data can't tell: Magic Ruins, what pillaging a Magic Victory structure
       leaves, as its operation says what it pillages in a script
     The ids are found in the resources' raw data (spells.holders), as a script's links aren't decoded."""
-    from spells import holders, OUT_OF_REACH
+    from spells import holders
     dump = json.load(open(os.path.join(site, 'Data', 'EN', 'StructureUpgrades.json'), encoding='utf-8-sig'))
     S = {hexid(e['resid']): e for e in dump if hexid(e['resid']) in game.raw and game.cls(hexid(e['resid'])) == 'TStructureUpgradeR'}
-    needs = {rid: [(n.strip(), i) for k in ('MustHaveStructureProperties', 'RequiredStructureProperties', 'RequiredSideProperties')
-                   for n, i in refs(fields(game.node(rid)).get(k)) if i in game.raw] for rid in S}
+    props = lambda rid, ks: [(n.strip(), i) for k in ks for n, i in refs(fields(game.node(rid)).get(k)) if i in game.raw]
+    needs = {rid: props(rid, ('MustHaveStructureProperties', 'RequiredStructureProperties', 'RequiredSideProperties')) for rid in S}
+    reads = {rid: needs[rid] + props(rid, ('ForbiddenStructureProperties',)) for rid in S}
     held = holders(game, list(S) + list({i for ps in needs.values() for n, i in ps}))
     out = {}
     for rid, e in S.items():
         for n, i in needs[rid]:
-            if OUT_OF_REACH.search(n) or all(h in needs and (n, i) in needs[h] for h in held.get(i, ())):
+            if all(h in reads and (n, i) in reads[h] for h in held.get(i, ())):
                 out[str(e['resid'])] = 'Needs %s, which nothing gives' % n
                 break
         else:
