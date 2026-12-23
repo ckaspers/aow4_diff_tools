@@ -1,25 +1,28 @@
 """A structure's picture rendered from its 3D model in the game's content libraries, in the look of upstream's
-StructurePics (310x310, the model seen from above at an angle, lit softly, on a dark red glow), for a structure
-upstream has no picture of or only a screenshot of the map: the Spawning Shoal, Mistwalker Camp, Crusader Host.
-Standard library only; reads the game folder from config.json.
+StructurePics (310x310, the model seen from above at an angle, lit softly, on a dark red glow). worldmap.py renders
+the Infestations' pictures with it (structure(), write()); this is the same by hand. Standard library only; reads the
+game folder from config.json.
 
-    python modelpic.py REF [REF ...] [--component NAME] -o OUT.png [--azimuth 35] [--elevation 40] [--size 310] [--sea]
-    python modelpic.py REF [REF ...] [--component NAME]       without -o: what would be drawn
+    python modelpic.py --structure NAME -o OUT.png [--sea] [--azimuth 35] [--elevation 40] [--size 310]
+    python modelpic.py REF [REF ...] [--component NAME] -o OUT.png [--sea] ...
+    without -o: what would be drawn
 
-REF is a structure's Model link (its TStructureR's "Model": "[SPAWNER_SPAWNINGSHOAL_STRATEGIC_SILVERSEAS]MODEL\\5",
+--structure NAME is a structure (TStructureR) by its editor name, read from the game with the mod ("Graveyard
+Spawner", "Mistwalker Camp - Summer - Infestation"): its Model link, its own ground decals (its TGCDecalCR entries)
+and the architecture components its ModularityProviders unlock (the Crusader Host, which has no Model of its own,
+is its "Component: Crusader Host - Neutral"). REF is a Model link ("[SPAWNER_SPAWNINGSHOAL_STRATEGIC_SILVERSEAS]MODEL\\5",
 its meshes with the materials the model gives them) or a mesh ("[LIB]MESH\\n", with its own material), found in the
-library of that name (Spawner_SpawningShoal_Strategic_SilverSeas.clb). --component NAME adds an architecture
-component's meshes and ground decals (a TGCMComponentResource, read from the game with the mod: the Crusader Host,
-whose structure has no model of its own, is "Component: Crusader Host - Neutral"); a decal is its TGCDecalSettings'
-image (a texture array, "[FX_SET_TACTICAL]TXA\\20", its first layer) laid on the ground at its Scale times the
-component's, turned by its Rotation, moved by its Offset, as strong as its Color's alpha. --azimuth turns the camera
-round the model, --elevation raises it. --sea: the structure stands in the sea, its surface at y = 0: what lies
-below fades into the water, a haze lies on the surface round it, and a mesh that does not rise above the surface (a
-coast strip, a flat fade quad) is left out. The site's pictures (Icons/StructurePics):
+library of that name (Spawner_SpawningShoal_Strategic_SilverSeas.clb); --component NAME adds an architecture
+component's meshes and ground decals. A decal is its TGCDecalSettings' image (a texture array, "[FX_SET_TACTICAL]TXA\\20",
+its first layer) laid on the ground at its Scale times the placing entry's, turned by its Rotation, moved by its
+Offset, as strong as its Color's alpha; one with a Type shapes the terrain (the CircleHold and stream cut-outs) and is
+left out. --azimuth turns the camera round the model, --elevation raises it. --sea: the structure stands in the sea,
+its surface at y = 0: what lies below fades into the water, a haze lies on the surface round it, and a mesh that does
+not rise above the surface (a coast strip, a flat fade quad) is left out (worldmap.py: a den on water).
 
-    spawning_shoal.png             "[SPAWNER_SPAWNINGSHOAL_STRATEGIC_SILVERSEAS]MODEL\\5" --sea
-    mistwalker_camp.png            "[MISTWALKERINFESTATION_SECRETSOFTHEARCHMAGES]MODEL\\1" (Spring; 2 Summer, 3 Autumn, 0 Winter)
-    crusader_host.png              --component "Component: Crusader Host - Neutral"
+The camera frames the model's outline less the outermost TRIM of its surface on each side, each point weighing its
+triangles' areas: a den's own big surfaces fill the picture, the bones and gravel strewn round it run off its edges, as
+on upstream's pictures. Light (an additive blend) and the ground are not framed.
 
 The format, beyond clbicons.py's (as found in these libraries):
     definition  a resource's own record: its source file's path, user, user, dates, then its name ("[LIB]MESH\\5");
@@ -31,19 +34,24 @@ The format, beyond clbicons.py's (as found in these libraries):
                 05: u8 index size (1 = u16), u32 index count, a data descriptor; a triangle list. Positions are in
                 the model's space, y up
     material    "[LIB]MAT\\n", its name, "[SYSTEM_EFFECTS]EFFECT\\k", the effect's name (Default, BillBoard,
-                Vegetation), then its parameters by name, each followed by its value: 16 bytes (four floats, or an
-                int), a texture's "[LIB]TX\\k" and its file. Read here: BlendMode 1 cuts out by the diffuse
-                texture's alpha (leaves), 2 blends by it (banners, glows), 0 is solid (its alpha means something
-                else: the Shoal's rock); the Vegetation effect cuts out; a blend mostly additive (BlendAdditive
-                over 0.5) is light, not a surface, and left out (the Crusader portal's glow plane of scrolling
-                noise); Colorize's first three tint the texture; EmissiveStrength times the MaskTexture's alpha
-                glows (the Mistwalker totem's eyes and runes, a banner whole)
+                Vegetation, Unlit, TerrainMesh), then its parameters by name, each followed by its value: 16 bytes
+                (four floats, or an int), a texture's "[LIB]TX\\k" and its file. Read here (look()): BlendMode 1 cuts
+                out by the diffuse texture's alpha (leaves), 2 blends by it (banners, glows), 0 is solid (its alpha
+                means something else: the Shoal's rock); the Vegetation effect cuts out; BlendAdditive is how much a
+                blend adds light rather than covering what lies behind (1: the Lithorine crystals' glow, the Astral
+                Rift's nebula); AlphaRangeStart..End is the alpha's range that maps to 0..1; VertexAlphaMeaning 3
+                takes the vertex colour's alpha as the alpha's too (the Fractured glow's streaks: most of its
+                vertices are 0); Colorize's first three tint the texture; an Unlit effect is not shaded, its Strength
+                brightens it; EmissiveStrength times the MaskTexture's alpha glows (the Mistwalker totem's eyes and
+                runes, a banner whole); a TerrainMesh effect's mesh is land (the Fractured plate, the Lithorine
+                leylines), which in play blends into the land round it: here it fades out towards its outline
     model       its definition, then its meshes and their materials in turn
     texture     its definition, its file's name, then clbicons' texture record; format 151 is BC3 (DXT5), 131
                 BC1, 191 BC7, 83 RGBA, 172 a normal map. A texture array (TXA): its layers' records in turn, each
                 with its smaller copies
-What else a material's shader does (normal maps, bloom, vertex colours, scrolling) is not read: the picture takes the
-diffuse texture, lit from the upper left. Billboard meshes (kelp leaves) and particle effects are left out.
+What else a material's shader does (normal maps, bloom, a second texture, scrolling, vertex colours' rgb) is not read:
+the picture takes the diffuse texture, lit from the upper left. Billboard meshes (kelp leaves) and particle effects
+(the Astral Rift's beam) are left out.
 """
 import argparse, math, os, re, struct, sys
 
@@ -59,11 +67,13 @@ KIND = re.compile(r'\[(\w+)\](MODEL|MESH|MAT|TX|TXA)\\\d+')
 # the look
 BACKGROUND = 115, 0.22, 0.9, 0.75  # the red glow (as upstream's: 75 at the top's middle, 30 in its corners): its
                                    # brightness, its centre's height in the picture, its reach across and down
-FILL = 0.9                         # of the picture the model's outline fills
+FILL = 0.85                        # of the picture the model's outline fills
+TRIM = 0.03                        # of its points on each side the outline leaves out
 AMBIENT, DIFFUSE = 0.44, 0.9       # the light
 CUTOUT = 128                       # a cut-out texture's alpha below this is a hole
 WATER, DEPTH = (14, 58, 60), 0.8   # --sea: the colour what lies deeper than DEPTH fades to
 MIST = (32, 72, 74), 0.72, 3.0, 7.5     # --sea: the surface's haze: colour, strength, full to this radius, gone at this
+LAND_FADE = 0.6, 0.92                # a terrain mesh fades out from this share of its reach to this
 SURFACE = 0.05                     # --sea: a mesh no higher than this lies under the surface
 FRAME_FROM = -0.25                 # --sea: the camera frames what stands above this
 
@@ -81,7 +91,7 @@ class Model:
         for i in range(len(self.recs) - 8):
             n, o = struct.unpack_from('<II', self.recs, i)
             if o in strings and len(strings[o]) == n and n > 1: self.refs.append((i, strings[o]))
-        self.lib = lib
+        self.lib, self.path = lib, path
         self.cache = {}
 
     def blob(self, at):
@@ -104,7 +114,7 @@ class Model:
             yield name, at, defs[n + 1][1] if n + 1 < len(defs) else len(self.recs)
 
     def meshes(self):
-        """{mesh: {verts [(position, normal, uv)], tris}}"""
+        """{mesh: {verts [(position, normal, uv, the vertex colour's alpha 0..1)], tris}}"""
         if 'meshes' in self.cache: return self.cache['meshes']
         out = self.cache['meshes'] = {}
         for name, at, end in self.spans('MESH'):
@@ -127,7 +137,8 @@ class Model:
                 base = k * stride
                 verts.append((struct.unpack_from('<3f', vdata, base + elems['pos']),
                               struct.unpack_from('<3f', vdata, base + elems['normal']) if 'normal' in elems else (0, 1, 0),
-                              struct.unpack_from('<2f', vdata, base + elems['uv']) if 'uv' in elems else (0, 0)))
+                              struct.unpack_from('<2f', vdata, base + elems['uv']) if 'uv' in elems else (0, 0),
+                              vdata[base + elems['color'] + 3] / 255 if 'color' in elems else 1.0))
             out[name] = {'verts': verts, 'tris': [idx[k:k + 3] for k in range(0, len(idx) - 2, 3)]}
         return out
 
@@ -194,6 +205,7 @@ class Model:
 class Texture:
     """a texture sampled block by block, each block decoded once"""
     def __init__(self, model, tex):
+        self.path = model.path
         self.w, self.h, self.fmt = tex['width'], tex['height'], tex['format']
         self.data = model.blob(tex['at'])
         self.bw = (self.w + 3) // 4
@@ -240,20 +252,28 @@ class Libraries:
 
 
 def look(m):
-    """(how it is drawn, its tint, its emissive strength) by a material: BlendMode 1 or a Vegetation effect cuts
-    out, 2 blends, else solid; a blend mostly additive (BlendAdditive over a half) is light, not a surface (the
-    Crusader Host's portal glow, a plane of scrolling noise), left out (None); Colorize tints"""
+    """how a material draws: mode (BlendMode 1 or a Vegetation effect cuts out by the diffuse texture's alpha, 2
+    blends by it, else solid), additive (BlendAdditive: how much a blend adds light rather than covering what lies
+    behind: the Lithorine crystals' glow, the Astral Rift's beam), tint (Colorize), gain (an Unlit effect's Strength),
+    unlit (an Unlit effect is not shaded), emissive (EmissiveStrength), its alpha remapped from AlphaRangeStart..End
+    to 0..1, and times the vertex colour's alpha where VertexAlphaMeaning is 3 (the Fractured glow's streaks); a
+    TerrainMesh effect's mesh is land (the Fractured plate, the Lithorine leylines), blending into the land round it"""
     v = m.get('values', {})
     f = lambda name, n=1: struct.unpack('<%df' % n, v[name][:4 * n]) if len(v.get(name, b'')) >= 4 * n else None
-    blend = struct.unpack('<I', v['BlendMode'][:4])[0] if len(v.get('BlendMode', b'')) >= 4 else 0
-    mode = 'cutout' if blend == 1 or m.get('effect') == 'Vegetation' else 'blend' if blend == 2 else 'solid'
-    if mode == 'blend' and (f('BlendAdditive') or (0,))[0] > 0.5: mode = None
-    return mode, f('Colorize', 3) or (1.0, 1.0, 1.0), (f('EmissiveStrength') or (0,))[0]
+    i = lambda name: struct.unpack('<I', v[name][:4])[0] if len(v.get(name, b'')) >= 4 else 0
+    blend, unlit = i('BlendMode'), m.get('effect') == 'Unlit'
+    return {'mode': 'cutout' if blend == 1 or m.get('effect') == 'Vegetation' else 'blend' if blend == 2 else 'solid',
+            'additive': (f('BlendAdditive') or (0,))[0] if blend == 2 else 0, 'tint': f('Colorize', 3) or (1.0, 1.0, 1.0),
+            'gain': (f('Strength') or (1,))[0] if unlit else 1.0, 'unlit': unlit,
+            'emissive': (f('EmissiveStrength') or (0,))[0],
+            'range': ((f('AlphaRangeStart') or (0,))[0], (f('AlphaRangeEnd') or (1,))[0]),
+            'vertex_alpha': i('VertexAlphaMeaning') == 3, 'terrain': m.get('effect') == 'TerrainMesh'}
 
 
 def parts_of(libs, refs, sea=False):
-    """what to draw of models and meshes: [{name, verts, tris, tex, mode (solid, cutout, blend, ground), tint,
-    strength, material, file}]; a flat mesh lies on the ground, drawn first and blended"""
+    """what to draw of models and meshes: [{name, verts, tris, tex, glow (the mask texture), look()'s, strength (an
+    alpha's factor), sources, material, file}]; a flat mesh lies on the ground (mode 'ground'), drawn first and
+    blended"""
     out = []
     for ref in refs:
         M = libs.of(ref)
@@ -265,18 +285,18 @@ def parts_of(libs, refs, sea=False):
             if 'billboard' in m.get('effect', '').lower(): continue
             ys = [v[0][1] for v in me['verts']]
             if sea and max(ys) <= SURFACE: continue
-            mode, tint, emissive = look(m)
-            if mode is None: continue
+            how = look(m)
             def texture(param):
                 ref = m.get('textures', {}).get(param)
                 texs = libs.of(ref[0]).textures() if ref and KIND.fullmatch(ref[0]).group(1).lower() in libs.paths else {}
                 return Texture(libs.of(ref[0]), texs[ref[0]][1]) if ref and ref[0] in texs else None
             diff = m.get('textures', {}).get('DiffuseTexture')
-            if max(ys) - min(ys) < 1e-3: mode = 'ground'
+            if max(ys) - min(ys) < 1e-3: how['mode'] = 'ground'
             # what glows: the mask's alpha (sparse on the Mistwalker totem's and Wild Hunt's, whole on a banner's)
-            out.append({'name': mesh, 'verts': me['verts'], 'tris': me['tris'], 'tex': texture('DiffuseTexture'),
-                        'mode': mode, 'tint': tint, 'strength': 1.0, 'emissive': emissive,
-                        'glow': texture('MaskTexture') if emissive > 0 else None,
+            tex, glow = texture('DiffuseTexture'), texture('MaskTexture') if how['emissive'] > 0 else None
+            out.append({'name': mesh, 'verts': me['verts'], 'tris': me['tris'], 'tex': tex, **how, 'strength': 1.0,
+                        'glow': glow,
+                        'sources': {M.path} | {t.path for t in (tex, glow) if t},
                         'material': '%s (%s)' % (mat, m.get('effect')), 'file': diff[1] if diff else None})
     return out
 
@@ -285,44 +305,101 @@ def numbers(v):
     return [float(x) for x in re.findall(r'-?[\d.]+(?:e[+-]?\d+)?', v or '')]
 
 
-def component(libs, name):
-    """an architecture component's meshes and ground decals, read from the game with the mod: (mesh refs, decal parts)"""
-    from citytree import Game, fields
+def game_with_mod():
+    from citytree import Game
     cfg = aow4diff.load_config()
-    game = Game(cfg, (aow4diff.mod_acps(cfg) or [None])[0])
-    rid = next((r for r in game.of_class('TGCMComponentResource') if game.name(r) == name), None) or \
-        sys.exit('no component %r' % name)
+    return Game(cfg, (aow4diff.mod_acps(cfg) or [None])[0])
+
+
+def decal(game, libs, settings, f):
+    """a ground decal: its TGCDecalSettings' image (a texture array's first layer) at its Scale times the placing
+    entry's (f: a structure's TGCDecalCR, a component's TGCMComponentDecal), turned by its Rotation, moved by its
+    Offset, as strong as its Color's alpha. None for one that shapes the terrain (a Type: the CircleHold and stream
+    cut-outs, TerrainMasking) or has no image"""
+    from citytree import fields
+    sf = fields(game.node(settings))
+    if 'Type' in sf: return None
+    image = re.search(rb'\[\w+\]TXA?\\\d+', game.raw[settings])
+    if not image or KIND.fullmatch(image.group().decode()).group(1).lower() not in libs.paths: return None
+    image = image.group().decode()
+    v = lambda fs, name, default: numbers(fs.get(name, ('v', default))[1]) or numbers(default)
+    sx, _, sz = v(sf, 'Scale', '(1, 1, 1)')
+    kx, _, kz = v(f, 'Scale', '(1, 1, 1)')
+    ox, _, oz = v(f, 'Offset', '(0, 0, 0)')
+    turn = math.radians(v(f, 'Rotation', '0')[0])
+    colour = f.get('Color', ('v', ''))[1] or ''
+    strength = int(colour[1:3], 16) / 255 if re.fullmatch(r'#[0-9A-Fa-f]{8}', colour) else 1.0
+    hx, hz = sx * kx / 2, sz * kz / 2
+    verts = []
+    for (x, z), uv in zip(((-hx, -hz), (hx, -hz), (hx, hz), (-hx, hz)), ((0, 0), (1, 0), (1, 1), (0, 1))):
+        verts.append(((x * math.cos(turn) - z * math.sin(turn) + ox, 0.0, x * math.sin(turn) + z * math.cos(turn) + oz),
+                      (0, 1, 0), uv, 1.0))
+    M = libs.of(image)
+    texs = M.textures()
+    return {'name': '%s %s' % (game.name(settings), image), 'verts': verts, 'tris': [(0, 1, 2), (0, 2, 3)],
+            'tex': Texture(M, texs[image][1]) if image in texs else None, **look({}), 'mode': 'ground',
+            'strength': strength, 'glow': None, 'sources': {M.path},
+            'material': 'decal %.1f x %.1f, %.0f degrees' % (abs(2 * hx), abs(2 * hz), math.degrees(turn)),
+            'file': texs.get(image, ('?',))[0]}
+
+
+def component(game, libs, rid):
+    """an architecture component's (TGCMComponentResource) mesh refs and ground decals"""
+    from citytree import fields
     meshes, decals = [], []
     for c in fields(game.node(rid))['ComponentList'][1]:
         f = fields(c)
         if c[1] == 'TGCMComponentMesh': meshes.append(f['Mesh'][2])
-        elif c[1] == 'TGCMComponentDecal':
-            d = f['Decal'][2]
-            image = re.search(rb'\[\w+\]TXA\\\d+', game.raw[d]).group().decode()
-            sx, _, sz = numbers(fields(game.node(d)).get('Scale', ('v', '(1, 1, 1)'))[1])
-            kx, _, kz = numbers(f.get('Scale', ('v', '(1, 1, 1)'))[1])
-            ox, _, oz = numbers(f.get('Offset', ('v', '(0, 0, 0)'))[1])
-            turn = math.radians((numbers(f.get('Rotation', ('v', '0'))[1]) or [0])[0])
-            colour = f.get('Color', ('v', '#FFFFFFFF'))[1]
-            strength = int(colour[1:3], 16) / 255 if re.fullmatch(r'#[0-9A-Fa-f]{8}', colour or '') else 1.0
-            hx, hz = sx * kx / 2, sz * kz / 2
-            verts = []
-            for (x, z), uv in zip(((-hx, -hz), (hx, -hz), (hx, hz), (-hx, hz)), ((0, 0), (1, 0), (1, 1), (0, 1))):
-                verts.append(((x * math.cos(turn) - z * math.sin(turn) + ox, 0.0, x * math.sin(turn) + z * math.cos(turn) + oz),
-                              (0, 1, 0), uv))
-            M = libs.of(image)
-            texs = M.textures()
-            decals.append({'name': '%s %s' % (game.name(d), image), 'verts': verts, 'tris': [(0, 1, 2), (0, 2, 3)],
-                           'tex': Texture(M, texs[image][1]) if image in texs else None, 'mode': 'ground',
-                           'tint': (1.0, 1.0, 1.0), 'strength': strength, 'emissive': 0, 'glow': None, 'material': 'decal %.1f x %.1f, %.0f degrees' %
-                           (2 * hx, 2 * hz, math.degrees(turn)), 'file': texs.get(image, ('?',))[0]})
+        elif c[1] == 'TGCMComponentDecal' and f.get('Decal', ('', '', None))[2] in game.raw:
+            d = decal(game, libs, f['Decal'][2], f)
+            if d: decals.append(d)
     return meshes, decals
+
+
+def structure(game, libs, rid, sea=False):
+    """what a structure (TStructureR) looks like: its Model, its own ground decals (its TGCDecalCR entries), and the
+    architecture components its ModularityProviders unlock (the Crusader Host, which has no Model); [] if nothing.
+    Each part's sources include the files the structure, its decals and components were read from (game.file)"""
+    from citytree import fields, refs
+    f = fields(game.node(rid))
+    model = f.get('Model')
+    meshes = [model[2]] if model and model[0] == 'r' and model[2] and KIND.fullmatch(model[2]) else []
+    decals, read = [], {rid}
+    for e in f.get('Entries', ('l', []))[1]:
+        ef = fields(e)
+        if e[1] == 'TGCDecalCR' and ef.get('Decal Link', ('', '', None))[2] in game.raw:
+            read.add(ef['Decal Link'][2])
+            d = decal(game, libs, ef['Decal Link'][2], ef)
+            if d: decals.append(d)
+    providers = {p for n, p in refs(f.get('ModularityProviders')) if p}
+    if providers:
+        for c in game.of_class('TGCMComponentResource'):
+            if providers & {p for n, p in refs(fields(game.node(c)).get('Unlocked By Providers'))}:
+                read.add(c)
+                read |= {d[2] for d in (fields(x).get('Decal') for x in fields(game.node(c))['ComponentList'][1]) if d and d[2]}
+                m, d = component(game, libs, c)
+                meshes += m
+                decals += d
+    standing = parts_of(libs, meshes, sea) if meshes else []
+    files = {game.file[r] for r in read if r in game.file}
+    for p in decals + standing: p['sources'] = p['sources'] | files
+    return decals + standing if standing else []
+
+
+def write(parts, out, sea=False, force=False, **look):
+    """the picture of parts at out, unless it is newer than this script and every library the parts come from; True
+    if written"""
+    sources = {os.path.abspath(__file__)} | {s for p in parts for s in p['sources']}
+    if not force and os.path.exists(out) and os.path.getmtime(out) > max(map(os.path.getmtime, sources)): return False
+    size = look.pop('size', 310)
+    clbicons.write_png(out, size, size, render(parts, size=size, sea=sea, **look))
+    return True
 
 
 def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
     """RGBA bytes, size x size: the ground first, blended in turn, then the solid and cut-out parts, then the
     blended ones over them"""
-    standing = [p for p in parts if p['mode'] != 'ground']
+    standing = [p for p in parts if p['mode'] != 'ground' and p['additive'] <= 0.5]      # light is not framed
     pts = [v[0] for p in standing for v in p['verts'] if not sea or v[0][1] > FRAME_FROM]
     lo, hi = [min(p[k] for p in pts) for k in range(3)], [max(p[k] for p in pts) for k in range(3)]
     centre = [(a + b) / 2 for a, b in zip(lo, hi)]
@@ -337,10 +414,36 @@ def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
         d = (p[0] - eye[0], p[1] - eye[1], p[2] - eye[2])
         return (d[0] * right[0] + d[1] * right[1] + d[2] * right[2], d[0] * up[0] + d[1] * up[1] + d[2] * up[2],
                 d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2])
-    cs = [cam(p) for p in pts]
-    sx, sy = [x / z for x, y, z in cs], [y / z for x, y, z in cs]
-    ox, oy = (min(sx) + max(sx)) / 2, (min(sy) + max(sy)) / 2      # the outline's centre: the picture's
-    focal = FILL / max(max(sx) - min(sx), max(sy) - min(sy))
+    # the outline, its centre the picture's, less on each side the outermost TRIM of the surface: each point weighs a
+    # third of its triangles' areas, so a den's own big surfaces are what is framed, and the bones and gravel strewn
+    # round it (many points, little surface) run off the picture's edges, as on upstream's
+    sx, sy = [], []
+    for p in standing:
+        weight = [0.0] * len(p['verts'])
+        for t in p['tris']:
+            A, B, C = (p['verts'][k][0] for k in t)
+            u, w = [B[i] - A[i] for i in range(3)], [C[i] - A[i] for i in range(3)]
+            area = math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+            for k in t: weight[k] += area
+        for v, wt in zip(p['verts'], weight):
+            if wt and (not sea or v[0][1] > FRAME_FROM):
+                x, y, z = cam(v[0])
+                sx.append((x / z, wt))
+                sy.append((y / z, wt))
+    def span(vals):
+        vals.sort()
+        cut = sum(w for _, w in vals) * TRIM
+        ends = []
+        for side in (vals, vals[::-1]):
+            acc = 0
+            for x, w in side:
+                acc += w
+                if acc > cut: break
+            ends.append(x)
+        return ends
+    (x0, x1), (y0, y1) = span(sx), span(sy)
+    ox, oy = (x0 + x1) / 2, (y0 + y1) / 2
+    focal = FILL / max(x1 - x0, y1 - y0)
     def project(c):
         x, y, z = c
         return (W / 2 + (x / z - ox) * focal * W, H / 2 - (y / z - oy) * focal * H, z)
@@ -357,7 +460,14 @@ def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
     order = {'ground': 0, 'solid': 1, 'cutout': 1, 'blend': 2}
     for part in sorted(parts, key=lambda p: order[p['mode']]):
         verts, tex, mode, (tr, tg, tb), strength = part['verts'], part['tex'], part['mode'], part['tint'], part['strength']
-        glow, emissive = part['glow'], part['emissive']
+        glow, emissive, unlit, cover = part['glow'], part['emissive'], part['unlit'], 1 - part['additive']
+        tr, tg, tb = tr * part['gain'], tg * part['gain'], tb * part['gain']
+        (a0, a1), valpha = part['range'], part['vertex_alpha']
+        if part['terrain']:     # land fades out towards its outline, from LAND_FADE of its reach
+            cx = (min(v[0][0] for v in verts) + max(v[0][0] for v in verts)) / 2
+            cz = (min(v[0][2] for v in verts) + max(v[0][2] for v in verts)) / 2
+            reach = max(math.hypot(v[0][0] - cx, v[0][2] - cz) for v in verts)
+            fade_from, fade_to = reach * LAND_FADE[0], reach * LAND_FADE[1]
         P = [project(cam(v[0])) for v in verts]
         for a, b, c in part['tris']:
             (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = P[a], P[b], P[c]
@@ -387,7 +497,7 @@ def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
                     n = norm((q0 * va[1][0] + q1 * vb[1][0] + q2 * vc[1][0], q0 * va[1][1] + q1 * vb[1][1] + q2 * vc[1][1],
                               q0 * va[1][2] + q1 * vb[1][2] + q2 * vc[1][2]))
                     lam = n[0] * light[0] + n[1] * light[1] + n[2] * light[2]
-                    shade = AMBIENT + DIFFUSE * (lam if lam >= 0 else -lam * 0.25)     # a leaf's back lit a little
+                    shade = 1.0 if unlit else AMBIENT + DIFFUSE * (lam if lam >= 0 else -lam * 0.25)   # a leaf's back lit a little
                     if glow: shade += emissive * glow.sample(u, v)[3] / 255
                     col = [r * tr * shade, g * tg * shade, bl * tb * shade]
                     wy = q0 * va[0][1] + q1 * vb[0][1] + q2 * vc[0][1]
@@ -395,11 +505,20 @@ def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
                         f = min(1.0, -wy / DEPTH) ** 0.8 * 0.93
                         col = [col[i] * (1 - f) + WATER[i] * f for i in range(3)]
                     if mode in ('ground', 'blend'):
-                        f = al / 255 * strength
-                        o = img[k]
-                        img[k] = [o[0] * (1 - f) + col[0] * f, o[1] * (1 - f) + col[1] * f, o[2] * (1 - f) + col[2] * f]
+                        f = al / 255
+                        if valpha: f *= q0 * va[3] + q1 * vb[3] + q2 * vc[3]
+                        if (a0, a1) != (0, 1): f = min(1.0, max(0.0, (f - a0) / ((a1 - a0) or 1)))
+                        f *= strength
+                        o, keep = img[k], 1 - f * cover          # light adds to what lies behind, a surface covers it
+                        img[k] = [o[0] * keep + col[0] * f, o[1] * keep + col[1] * f, o[2] * keep + col[2] * f]
                         continue
                     zbuf[k] = z
+                    if part['terrain']:
+                        r = math.hypot(q0 * va[0][0] + q1 * vb[0][0] + q2 * vc[0][0] - cx,
+                                       q0 * va[0][2] + q1 * vb[0][2] + q2 * vc[0][2] - cz)
+                        f = 1 - min(1.0, max(0.0, (r - fade_from) / (fade_to - fade_from)))
+                        o = img[k]
+                        col = [o[0] * (1 - f) + col[0] * f, o[1] * (1 - f) + col[1] * f, o[2] * (1 - f) + col[2] * f]
                     img[k] = col
     if sea:
         (mr, mg, mb), strength, full, gone = MIST
@@ -436,23 +555,35 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('refs', nargs='*', help='Model links ("[LIB]MODEL\\\\n") and meshes ("[LIB]MESH\\\\n")')
     ap.add_argument('--component', help='an architecture component by name: its meshes and ground decals')
+    ap.add_argument('--structure', help="a structure (TStructureR) by its editor name: its model, decals and components")
     ap.add_argument('-o', '--out', help='OUT.png; without it, what would be drawn')
     ap.add_argument('--azimuth', type=float, default=35)
     ap.add_argument('--elevation', type=float, default=40)
     ap.add_argument('--size', type=int, default=310)
     ap.add_argument('--sea', action='store_true', help='the structure stands in the sea, its surface at y = 0')
     args = ap.parse_args()
-    if not args.refs and not args.component: ap.error('give a model, a mesh or --component')
+    if not args.refs and not args.component and not args.structure: ap.error('give a model, a mesh, --component or --structure')
     libs = Libraries(aow4diff.load_config()['game'])
-    refs, decals = component(libs, args.component) if args.component else ([], [])
-    parts = decals + parts_of(libs, args.refs + refs, args.sea)
+    parts = []
+    if args.component or args.structure:
+        game = game_with_mod()
+        for cls, name in (('TGCMComponentResource', args.component), ('TStructureR', args.structure)):
+            if not name: continue
+            rid = next((r for r in game.of_class(cls) if game.name(r) == name), None) or sys.exit('no %s %r' % (cls, name))
+            if cls == 'TStructureR': parts += structure(game, libs, rid, args.sea)
+            else:
+                refs, decals = component(game, libs, rid)
+                parts += decals + parts_of(libs, refs, args.sea)
+    parts += parts_of(libs, args.refs, args.sea)
     if not args.out:
         for p in parts:
             ys = [v[0][1] for v in p['verts']]
-            print('%s  %d triangles, y %.2f..%.2f  %s  %s, tint %s%s%s  %s' % (p['name'], len(p['tris']), min(ys), max(ys),
+            print('%s  %d triangles, y %.2f..%.2f  %s  %s, tint %s%s%s%s%s  %s' % (p['name'], len(p['tris']), min(ys), max(ys),
                   p['material'], p['mode'], '/'.join('%.2f' % t for t in p['tint']),
                   ', strength %.2f' % p['strength'] if p['strength'] != 1 else '',
-                  ', emissive %g' % p['emissive'] if p['glow'] else '', p['file'] or 'no texture'))
+                  ', emissive %g' % p['emissive'] if p['glow'] else '',
+                  ', light %.2f' % p['additive'] if p['additive'] else '',
+                  ', unlit' if p['unlit'] else ', land' if p['terrain'] else '', p['file'] or 'no texture'))
         return
     rgba = render(parts, args.azimuth, args.elevation, args.size, args.sea)
     clbicons.write_png(args.out, args.size, args.size, rgba)

@@ -7,11 +7,12 @@ Writes Data/GEN/Infestations.json, Landmarks.json and Happenings.json, and the i
 Icons/CombatEnchantments/ and Icons/CosmicHappenings/. The site folder is --site, else config.json's "site"; the mod is
 --acp, else the first .acp in the Mods folder.
 
-Pictures aren't in the game's readable icon libraries: the site's own are found through upstream's lists
-(Data/GEN/WorldStructures.json, CosmicHappenings.json), whose text ids are the game's.
+An infestation's picture is its den's 3D model, rendered by modelpic.py into Icons/StructurePics (under upstream's
+name for it); a landmark's and a happening's are found through upstream's lists (Data/GEN/WorldStructures.json,
+CosmicHappenings.json), whose text ids are the game's, else the game's own (a happening's scene).
 
     infestations  key, name, tier, dlc, water, description, lore, picture, reward {resource, tier}, size {start, max,
-                  growth}, pools [{label, units, others, happening}]: a pool per variant (a Mistwalker Camp per
+                  growth}, pools [{label, units, others, happening, picture}]: a pool per variant (a Mistwalker Camp per
                   season), and one per copy a quest or a happening places with other units, named by it (a Lost
                   Soul's Small Monster Den, "The Blighted Village"; Fiendish Takeover's Ritual Circle, whose
                   happening is its tab on the site, "Intrigue")
@@ -27,7 +28,7 @@ Pictures aren't in the game's readable icon libraries: the site's own are found 
 """
 import argparse, datetime, json, os, re, struct, sys
 
-import aow4diff, alltexts, bc7, clbicons, script, tmlicons, tooltips
+import aow4diff, alltexts, bc7, clbicons, modelpic, script, tmlicons, tooltips
 from ancientwonders import Effects, GameIcons, Story, WORDS, bare, text_of as aw_text, tree, unit_pools
 from citytree import Game, fields, refs, names, value, tags, msgid, hexid, units_needing
 
@@ -129,7 +130,7 @@ def infestations(game, T, texts, site, warn):
     Fiendish Takeover's, a handcrafted region's), adds them as a pool named by what places it (placer); one with the
     same units adds nothing. A city's ruins (Vision of Promise's guarded City Ruins, which the Prophecy card has with
     their defenders) are no den, nor is one with no tier (the Unholy Procession, whose Lost Souls quest is
-    deprecated)"""
+    deprecated). A card's picture is its den's model, rendered by modelpic.py (infestation_pictures())"""
     from spells import holders    # spells.py imports this module
     pools, others = unit_pools(game, texts)
     picture_of = pictures(site)
@@ -143,7 +144,7 @@ def infestations(game, T, texts, site, warn):
     mapped = {r for r in dens for d in held.get(r, ()) if d in defs
               if any(game.cls(p) == 'TRMGPrimaryStructurePickListR' for p in lists.get(d, ()))}
     dens.sort(key=lambda r: r not in mapped)
-    got, cats = {}, {}
+    got, cats, den_of = {}, {}, {}      # den_of: a card's or pool's den, by id()
     for rid in dens:
         f = fields(game.node(rid))
         name_id = msgid(f.get('Screen Name'))
@@ -169,16 +170,14 @@ def infestations(game, T, texts, site, warn):
         if happening: pool['happening'] = True    # its tab, if the site lists it: main()
         if not pool['units'] and not pool['others']: warn.append('%s: no units in %s' % (name, cat))
         cats.setdefault(name, set()).add(cat)
+        den_of[id(pool)] = rid
         if name in got:
             got[name]['pools'].append(pool)
             continue
         reward = REWARD.search((names(ent.get('REWARD', {}).get('Rewards Link')) or [''])[0])
         rtier = re.search(r'\d', value(ent.get('REWARD', {}).get('Reward Tier')) or '')
-        picture = picture_of.get(re.sub(r'@NAME$', '', name_id or ''))
-        # else one named by its DataStoreTag: the Spawning Shoal's, which modelpic.py rendered from its model
-        tag = (value(f.get('DataStoreTag')) or '').lower()
-        if not picture and os.path.exists(os.path.join(site, 'Icons', 'StructurePics', tag + '.png')): picture = tag
-        if not picture: warn.append('%s: no picture' % name)
+        # the picture's name: upstream's (bandit_spawner), else the den's DataStoreTag (spawning_shoal), else the card's key
+        picture = picture_of.get(re.sub(r'@NAME$', '', name_id or '')) or (value(f.get('DataStoreTag')) or '').lower() or key_of(name)
         number = lambda field, default: int(value(inf.get(field)) or default)
         got[name] = {'key': key_of(name), 'name': name, 'tier': TIERS[('BRONZE', 'SILVER', 'GOLD').index(tier.group(1))],
                      'dlc': dlc_of(game, rid), 'water': 'Water Infestation Spawner Requisite' in names(f.get('Requisites')),
@@ -188,7 +187,33 @@ def infestations(game, T, texts, site, warn):
                      'size': {'start': number('Starting Sectors', START_DEFAULT), 'max': number('Max Size', MAX_DEFAULT),
                               'growth': number('Growth Speed', GROWTH_DEFAULT)},
                      'pools': [pool]}
+        den_of[id(got[name])] = rid
+    infestation_pictures(game, got.values(), den_of, site, warn)
     return sorted(got.values(), key=lambda e: (TIERS.index(e['tier']), e['name']))
+
+
+def infestation_pictures(game, cards, den_of, site, warn):
+    """each card's picture (Icons/StructurePics/PICTURE.png), its den's model rendered by modelpic.py (re-rendered when
+    modelpic.py, a library it draws from or a file the den was read from is newer: modelpic.write); a den in the sea
+    stands in it. When a pool's den has other meshes than the card's (a Mistwalker Camp's seasons), each pool has its picture
+    too: the card's for the card's den's, else PICTURE_LABEL (mistwalker_camp_summer)"""
+    libs = modelpic.Libraries(game.dir)
+    out = lambda name: os.path.join(site, 'Icons', 'StructurePics', name + '.png')
+    # a den's look is its meshes: a Lost Soul's Small Monster Den, its dirt patch less turned, is the card's
+    look = lambda parts: [(p['name'], p['material']) for p in parts if ']MESH\\' in p['name']]
+    for e in cards:
+        parts = modelpic.structure(game, libs, den_of[id(e)], e['water'])
+        if not parts:
+            warn.append('%s: nothing to draw of its den' % e['name'])
+            e['picture'] = None
+            continue
+        modelpic.write(parts, out(e['picture']), sea=e['water'])
+        seen = [(p, modelpic.structure(game, libs, den_of[id(p)], e['water'])) for p in e['pools']]
+        if all(not other or look(other) == look(parts) for p, other in seen): continue
+        for p, other in seen:
+            if not other: continue
+            p['picture'] = e['picture'] if look(other) == look(parts) else e['picture'] + '_' + key_of(p['label'])
+            modelpic.write(other, out(p['picture']), sea=e['water'])
 
 
 def landmarks(game, T, icons, site, warn):

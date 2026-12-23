@@ -81,24 +81,25 @@ class Game:
         self.S = aow4diff.load_schema()
         self.D = Decoder(self.S)
         self.raw, self.pack = {}, {}
+        self.file = {}      # the file a resource was read from (a pack, the mod's .acp): what a picture drawn from it is older than
         self._node = {}
         for rel, full in aow4diff.scan_game(aow4diff.content_dir(cfg['game'])).items():
             if os.path.getsize(full) > 8_000_000: continue
-            self._add(open(full, 'rb').read(), rel)
+            self._add(open(full, 'rb').read(), rel, full)
         if not acp: return
         packs = os.path.join(os.path.dirname(acp), 'Packs')
         if os.path.isdir(packs):
             for f in os.listdir(packs):
-                if f.lower().endswith('.rpk'): self._add(open(os.path.join(packs, f), 'rb').read(), 'MOD/' + f)
+                if f.lower().endswith('.rpk'): self._add(open(os.path.join(packs, f), 'rb').read(), 'MOD/' + f, os.path.join(packs, f))
         for o in acpread.mod_overrides(open(acp, 'rb').read())[1]:
             if not o['id']: continue
-            if o['raw']: self.raw[o['id']] = o['raw']
+            if o['raw']: self.raw[o['id']], self.file[o['id']] = o['raw'], acp
             else: self.raw.pop(o['id'], None)
 
-    def _add(self, b, rel):
+    def _add(self, b, rel, full):
         for raw in aow4diff.pack_items(b)[0]:
             cid, rid, name = aow4diff.res_head(raw)
-            if rid: self.raw[rid] = raw; self.pack[rid] = rel
+            if rid: self.raw[rid] = raw; self.pack[rid] = rel; self.file[rid] = full
 
     def cls(self, rid): return self.S.name(aow4diff.res_head(self.raw[rid])[0])
 
