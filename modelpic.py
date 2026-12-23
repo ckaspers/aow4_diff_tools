@@ -1,35 +1,49 @@
-"""A structure's picture rendered from its 3D model in the game's content library, in the look of upstream's
+"""A structure's picture rendered from its 3D model in the game's content libraries, in the look of upstream's
 StructurePics (310x310, the model seen from above at an angle, lit softly, on a dark red glow), for a structure
-upstream has no picture of: the Spawning Shoal (Silver Seas). Standard library only; reads the game folder from
-config.json.
+upstream has no picture of or only a screenshot of the map: the Spawning Shoal, Mistwalker Camp, Crusader Host.
+Standard library only; reads the game folder from config.json.
 
-    python modelpic.py MODEL OUT.png [--azimuth 35] [--elevation 40] [--size 310] [--sea]
-    python modelpic.py MODEL --list                  its meshes, materials and textures
+    python modelpic.py REF [REF ...] [--component NAME] -o OUT.png [--azimuth 35] [--elevation 40] [--size 310] [--sea]
+    python modelpic.py REF [REF ...] [--component NAME]       without -o: what would be drawn
 
-MODEL is a structure's Model link (its TStructureR's "Model": "[SPAWNER_SPAWNINGSHOAL_STRATEGIC_SILVERSEAS]MODEL\\5"),
-found in the library of that name (Spawner_SpawningShoal_Strategic_SilverSeas.clb). --azimuth turns the camera
+REF is a structure's Model link (its TStructureR's "Model": "[SPAWNER_SPAWNINGSHOAL_STRATEGIC_SILVERSEAS]MODEL\\5",
+its meshes with the materials the model gives them) or a mesh ("[LIB]MESH\\n", with its own material), found in the
+library of that name (Spawner_SpawningShoal_Strategic_SilverSeas.clb). --component NAME adds an architecture
+component's meshes and ground decals (a TGCMComponentResource, read from the game with the mod: the Crusader Host,
+whose structure has no model of its own, is "Component: Crusader Host - Neutral"); a decal is its TGCDecalSettings'
+image (a texture array, "[FX_SET_TACTICAL]TXA\\20", its first layer) laid on the ground at its Scale times the
+component's, turned by its Rotation, moved by its Offset, as strong as its Color's alpha. --azimuth turns the camera
 round the model, --elevation raises it. --sea: the structure stands in the sea, its surface at y = 0: what lies
-below fades into the water, a haze lies on the surface round it, and a mesh that does not rise above the surface
-(a coast strip, a flat fade quad) is left out. The Spawning Shoal's picture:
+below fades into the water, a haze lies on the surface round it, and a mesh that does not rise above the surface (a
+coast strip, a flat fade quad) is left out. The site's pictures (Icons/StructurePics):
 
-    python modelpic.py "[SPAWNER_SPAWNINGSHOAL_STRATEGIC_SILVERSEAS]MODEL\\5" E:\\Repositories\\evolved\\Icons\\StructurePics\\spawning_shoal.png --sea
+    spawning_shoal.png             "[SPAWNER_SPAWNINGSHOAL_STRATEGIC_SILVERSEAS]MODEL\\5" --sea
+    mistwalker_camp.png            "[MISTWALKERINFESTATION_SECRETSOFTHEARCHMAGES]MODEL\\1" (Spring; 2 Summer, 3 Autumn, 0 Winter)
+    crusader_host.png              --component "Component: Crusader Host - Neutral"
 
-The format, beyond clbicons.py's (as found in the Spawning Shoal's library):
+The format, beyond clbicons.py's (as found in these libraries):
     definition  a resource's own record: its source file's path, user, user, dates, then its name ("[LIB]MESH\\5");
-                the string before the name is a date
+                the string before the name is a date. A mesh's name is followed by its own material's
     mesh        after its definition, a vertex declaration 04 14 00 15 04 16 08 17 0c: u32 stride, u32 element
                 count, u32 1, per element (u32 semantic, u16 format, u16 offset), u32 vertex count, a data
                 descriptor (clbicons' 0x16); semantics 0x10 position (float3), 0x40 normal (float3), 0x30 uv
                 (float2), 0x20 colour (ubyte4), 0x70 tangent (float4). Then an index declaration 03 14 00 15 01 16
                 05: u8 index size (1 = u16), u32 index count, a data descriptor; a triangle list. Positions are in
                 the model's space, y up
-    material    "[LIB]MAT\\n", its name, "[SYSTEM_EFFECTS]EFFECT\\k", the effect's name (Default, BillBoard), then
-                its parameters by name; a texture's as "DiffuseTexture", "[LIB]TX\\k", the texture's file
+    material    "[LIB]MAT\\n", its name, "[SYSTEM_EFFECTS]EFFECT\\k", the effect's name (Default, BillBoard,
+                Vegetation), then its parameters by name, each followed by its value: 16 bytes (four floats, or an
+                int), a texture's "[LIB]TX\\k" and its file. Read here: BlendMode 1 cuts out by the diffuse
+                texture's alpha (leaves), 2 blends by it (banners, glows), 0 is solid (its alpha means something
+                else: the Shoal's rock); the Vegetation effect cuts out; a blend mostly additive (BlendAdditive
+                over 0.5) is light, not a surface, and left out (the Crusader portal's glow plane of scrolling
+                noise); Colorize's first three tint the texture; EmissiveStrength times the MaskTexture's alpha
+                glows (the Mistwalker totem's eyes and runes, a banner whole)
     model       its definition, then its meshes and their materials in turn
     texture     its definition, its file's name, then clbicons' texture record; format 151 is BC3 (DXT5), 131
-                BC1, 83 RGBA, 172 a normal map
-What a material's shader does (Colorize, vertex colours as fog strength, normal maps) is not read: the picture
-takes the diffuse texture, lit from the upper left. Billboard meshes (kelp leaves) are left out.
+                BC1, 191 BC7, 83 RGBA, 172 a normal map. A texture array (TXA): its layers' records in turn, each
+                with its smaller copies
+What else a material's shader does (normal maps, bloom, vertex colours, scrolling) is not read: the picture takes the
+diffuse texture, lit from the upper left. Billboard meshes (kelp leaves) and particle effects are left out.
 """
 import argparse, math, os, re, struct, sys
 
@@ -40,12 +54,14 @@ VDECL = b'\x04\x14\x00\x15\x04\x16\x08\x17\x0c'
 IDECL = b'\x03\x14\x00\x15\x01\x16\x05'
 SEM = {0x10: 'pos', 0x40: 'normal', 0x30: 'uv', 0x20: 'color', 0x70: 'tangent'}
 DATE = re.compile(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d')
+KIND = re.compile(r'\[(\w+)\](MODEL|MESH|MAT|TX|TXA)\\\d+')
 
 # the look
 BACKGROUND = 115, 0.22, 0.9, 0.75  # the red glow (as upstream's: 75 at the top's middle, 30 in its corners): its
                                    # brightness, its centre's height in the picture, its reach across and down
 FILL = 0.9                         # of the picture the model's outline fills
 AMBIENT, DIFFUSE = 0.44, 0.9       # the light
+CUTOUT = 128                       # a cut-out texture's alpha below this is a hole
 WATER, DEPTH = (14, 58, 60), 0.8   # --sea: the colour what lies deeper than DEPTH fades to
 MIST = (32, 72, 74), 0.72, 3.0, 7.5     # --sea: the surface's haze: colour, strength, full to this radius, gone at this
 SURFACE = 0.05                     # --sea: a mesh no higher than this lies under the surface
@@ -66,6 +82,7 @@ class Model:
             n, o = struct.unpack_from('<II', self.recs, i)
             if o in strings and len(strings[o]) == n and n > 1: self.refs.append((i, strings[o]))
         self.lib = lib
+        self.cache = {}
 
     def blob(self, at):
         off, st, size, stored = struct.unpack_from('<4I', self.recs, at)
@@ -88,7 +105,8 @@ class Model:
 
     def meshes(self):
         """{mesh: {verts [(position, normal, uv)], tris}}"""
-        out = {}
+        if 'meshes' in self.cache: return self.cache['meshes']
+        out = self.cache['meshes'] = {}
         for name, at, end in self.spans('MESH'):
             span = self.recs[at:end]
             vi, ii = span.find(VDECL), span.find(IDECL)
@@ -113,38 +131,53 @@ class Model:
             out[name] = {'verts': verts, 'tris': [idx[k:k + 3] for k in range(0, len(idx) - 2, 3)]}
         return out
 
+    def first_texture(self, at, end):
+        """the first texture record between at and end: {width, height, format, at}"""
+        for mt in clbicons.TABLE.finditer(self.recs, at, end):
+            k = mt.group(1)[0]
+            pairs = mt.group(2)[:2 * k]
+            fids, offs = pairs[0::2], pairs[1::2]
+            if not {0x14, 0x15, 0x16} <= set(fids) or offs[0] != 0: continue
+            body = mt.end(1) + 2 * k
+            f = dict(zip(fids, offs))
+            u32 = lambda fid: struct.unpack_from('<I', self.recs, body + f[fid])[0]
+            return {'width': u32(0x14), 'height': u32(0x15), 'format': u32(0x17) if 0x17 in f else None, 'at': body + f[0x16]}
+
     def textures(self):
-        """{texture: (its file, {width, height, format, at})}"""
-        out = {}
-        for name, at, end in self.spans('TX'):
-            short = next((s for i, s in self.refs if at < i < at + 16), '?')
-            for mt in clbicons.TABLE.finditer(self.recs, at, end):
-                k = mt.group(1)[0]
-                pairs = mt.group(2)[:2 * k]
-                fids, offs = pairs[0::2], pairs[1::2]
-                if not {0x14, 0x15, 0x16} <= set(fids) or offs[0] != 0: continue
-                body = mt.end(1) + 2 * k
-                f = dict(zip(fids, offs))
-                u32 = lambda fid: struct.unpack_from('<I', self.recs, body + f[fid])[0]
-                out[name] = (short, {'width': u32(0x14), 'height': u32(0x15), 'format': u32(0x17) if 0x17 in f else None,
-                                     'at': body + f[0x16]})
-                break
+        """{texture: (its file, {width, height, format, at})}; a texture array's (TXA) is its first layer's"""
+        if 'textures' in self.cache: return self.cache['textures']
+        out = self.cache['textures'] = {}
+        for kind in ('TX', 'TXA'):
+            for name, at, end in self.spans(kind):
+                tex = self.first_texture(at, end)
+                if tex: out[name] = (next((s for i, s in self.refs if at < i < at + 16), '?'), tex)
         return out
 
     def materials(self):
-        """{material: {'effect': ..., parameter: (texture, its file)}}"""
-        out, cur = {}, None
+        """{material: {'effect': ..., 'textures': {parameter: (texture, its file)}, 'values': {parameter: 16 bytes}}}"""
+        if 'materials' in self.cache: return self.cache['materials']
+        out = self.cache['materials'] = {}
+        cur, after = None, 0
         for k, (i, s) in enumerate(self.refs):
             if re.fullmatch(r'\[\w+\]MAT\\\d+', s) and k + 3 < len(self.refs) and 'EFFECT' in self.refs[k + 2][1]:
-                cur = out.setdefault(s, {'effect': self.refs[k + 3][1]})
-            elif re.fullmatch(r'\[\w+\](MODEL|MESH|TX)\\\d+', s) and k and DATE.fullmatch(self.refs[k - 1][1]):
+                cur, after = out.setdefault(s, {'effect': self.refs[k + 3][1], 'textures': {}, 'values': {}}), k + 3
+            elif KIND.fullmatch(s) and k and DATE.fullmatch(self.refs[k - 1][1]):
                 cur = None
-            elif cur is not None and s.endswith('Texture') and k + 2 < len(self.refs) and 'TX' in self.refs[k + 1][1]:
-                cur.setdefault(s, (self.refs[k + 1][1], self.refs[k + 2][1]))
+            elif cur is not None and k > after and re.fullmatch(r'[A-Za-z]\w*', s):
+                if k + 2 < len(self.refs) and re.fullmatch(r'\[\w+\]TX\\\d+', self.refs[k + 1][1]):
+                    cur['textures'].setdefault(s, (self.refs[k + 1][1], self.refs[k + 2][1]))
+                else: cur['values'].setdefault(s, self.recs[i + 8:i + 24])
         return out
+
+    def own_material(self, mesh):
+        """the material a mesh's own record names after its name"""
+        at = self.definitions('MESH')[mesh]
+        k = next(k for k, (i, s) in enumerate(self.refs) if i == at)
+        return next((s for i, s in self.refs[k + 2:k + 3] if re.fullmatch(r'\[\w+\]MAT\\\d+', s)), None)
 
     def instances(self, model):
         """[(mesh, material)] of a model"""
+        if model not in self.definitions('MODEL'): sys.exit('no model %s in %s' % (model, self.lib))
         at = self.definitions('MODEL')[model]
         later = sorted(i for kind in ('MODEL', 'MESH') for i in self.definitions(kind).values() if i > at)
         end = later[0] if later else len(self.recs)
@@ -190,30 +223,107 @@ def norm(v):
     return (v[0] / l, v[1] / l, v[2] / l)
 
 
-def library(game, model_ref):
-    lib = re.match(r'\[(\w+)\]', model_ref).group(1)
-    for p in clbicons.libraries(game):
-        if os.path.splitext(os.path.basename(p))[0].lower() == lib.lower(): return Model(p, lib)
-    sys.exit('no library %s under %s' % (lib, os.path.join(game, 'Content')))
 
 
-def render(M, model, azimuth=35, elevation=40, size=310, sea=False, scale=2):
-    """RGBA bytes, size x size"""
-    meshes, mats, texs = M.meshes(), M.materials(), M.textures()
-    parts = []
-    for mesh, mat in M.instances(model):
-        if mesh not in meshes: sys.exit('%s: no mesh %s' % (model, mesh))
-        m = mats.get(mat, {})
-        if 'Billboard' in m.get('effect', '') or 'BillBoard' in m.get('effect', ''): continue
-        ys = [v[0][1] for v in meshes[mesh]['verts']]
-        if sea and max(ys) <= SURFACE: continue
-        diff = m.get('DiffuseTexture')
-        tex = Texture(M, texs[diff[0]][1]) if diff and diff[0] in texs else None
-        # a flat mesh (a fade quad round the structure) is drawn first and blended, as the ground
-        parts.append((meshes[mesh], tex, max(ys) - min(ys) < 1e-3))
+class Libraries:
+    """the game's content libraries by name, each read once"""
+    def __init__(self, game):
+        self.game, self.open = game, {}
+        self.paths = {os.path.splitext(os.path.basename(p))[0].lower(): p for p in clbicons.libraries(game)}
 
-    # the camera orbits the centre of what it frames
-    pts = [v[0] for me, _, flat in parts if not flat for v in me['verts'] if not sea or v[0][1] > FRAME_FROM]
+    def of(self, ref):
+        lib = KIND.fullmatch(ref).group(1) if KIND.fullmatch(ref) else sys.exit('not a model, mesh or texture: %s' % ref)
+        if lib not in self.open:
+            if lib.lower() not in self.paths: sys.exit('no library %s under %s' % (lib, os.path.join(self.game, 'Content')))
+            self.open[lib] = Model(self.paths[lib.lower()], lib)
+        return self.open[lib]
+
+
+def look(m):
+    """(how it is drawn, its tint, its emissive strength) by a material: BlendMode 1 or a Vegetation effect cuts
+    out, 2 blends, else solid; a blend mostly additive (BlendAdditive over a half) is light, not a surface (the
+    Crusader Host's portal glow, a plane of scrolling noise), left out (None); Colorize tints"""
+    v = m.get('values', {})
+    f = lambda name, n=1: struct.unpack('<%df' % n, v[name][:4 * n]) if len(v.get(name, b'')) >= 4 * n else None
+    blend = struct.unpack('<I', v['BlendMode'][:4])[0] if len(v.get('BlendMode', b'')) >= 4 else 0
+    mode = 'cutout' if blend == 1 or m.get('effect') == 'Vegetation' else 'blend' if blend == 2 else 'solid'
+    if mode == 'blend' and (f('BlendAdditive') or (0,))[0] > 0.5: mode = None
+    return mode, f('Colorize', 3) or (1.0, 1.0, 1.0), (f('EmissiveStrength') or (0,))[0]
+
+
+def parts_of(libs, refs, sea=False):
+    """what to draw of models and meshes: [{name, verts, tris, tex, mode (solid, cutout, blend, ground), tint,
+    strength, material, file}]; a flat mesh lies on the ground, drawn first and blended"""
+    out = []
+    for ref in refs:
+        M = libs.of(ref)
+        pairs = M.instances(ref) if ']MODEL\\' in ref else [(ref, M.own_material(ref))]
+        for mesh, mat in pairs:
+            me = M.meshes().get(mesh) or sys.exit('no mesh %s' % mesh)
+            m = libs.of(mat).materials().get(mat, {}) if mat and KIND.fullmatch(mat) and \
+                KIND.fullmatch(mat).group(1).lower() in libs.paths else {}
+            if 'billboard' in m.get('effect', '').lower(): continue
+            ys = [v[0][1] for v in me['verts']]
+            if sea and max(ys) <= SURFACE: continue
+            mode, tint, emissive = look(m)
+            if mode is None: continue
+            def texture(param):
+                ref = m.get('textures', {}).get(param)
+                texs = libs.of(ref[0]).textures() if ref and KIND.fullmatch(ref[0]).group(1).lower() in libs.paths else {}
+                return Texture(libs.of(ref[0]), texs[ref[0]][1]) if ref and ref[0] in texs else None
+            diff = m.get('textures', {}).get('DiffuseTexture')
+            if max(ys) - min(ys) < 1e-3: mode = 'ground'
+            # what glows: the mask's alpha (sparse on the Mistwalker totem's and Wild Hunt's, whole on a banner's)
+            out.append({'name': mesh, 'verts': me['verts'], 'tris': me['tris'], 'tex': texture('DiffuseTexture'),
+                        'mode': mode, 'tint': tint, 'strength': 1.0, 'emissive': emissive,
+                        'glow': texture('MaskTexture') if emissive > 0 else None,
+                        'material': '%s (%s)' % (mat, m.get('effect')), 'file': diff[1] if diff else None})
+    return out
+
+
+def numbers(v):
+    return [float(x) for x in re.findall(r'-?[\d.]+(?:e[+-]?\d+)?', v or '')]
+
+
+def component(libs, name):
+    """an architecture component's meshes and ground decals, read from the game with the mod: (mesh refs, decal parts)"""
+    from citytree import Game, fields
+    cfg = aow4diff.load_config()
+    game = Game(cfg, (aow4diff.mod_acps(cfg) or [None])[0])
+    rid = next((r for r in game.of_class('TGCMComponentResource') if game.name(r) == name), None) or \
+        sys.exit('no component %r' % name)
+    meshes, decals = [], []
+    for c in fields(game.node(rid))['ComponentList'][1]:
+        f = fields(c)
+        if c[1] == 'TGCMComponentMesh': meshes.append(f['Mesh'][2])
+        elif c[1] == 'TGCMComponentDecal':
+            d = f['Decal'][2]
+            image = re.search(rb'\[\w+\]TXA\\\d+', game.raw[d]).group().decode()
+            sx, _, sz = numbers(fields(game.node(d)).get('Scale', ('v', '(1, 1, 1)'))[1])
+            kx, _, kz = numbers(f.get('Scale', ('v', '(1, 1, 1)'))[1])
+            ox, _, oz = numbers(f.get('Offset', ('v', '(0, 0, 0)'))[1])
+            turn = math.radians((numbers(f.get('Rotation', ('v', '0'))[1]) or [0])[0])
+            colour = f.get('Color', ('v', '#FFFFFFFF'))[1]
+            strength = int(colour[1:3], 16) / 255 if re.fullmatch(r'#[0-9A-Fa-f]{8}', colour or '') else 1.0
+            hx, hz = sx * kx / 2, sz * kz / 2
+            verts = []
+            for (x, z), uv in zip(((-hx, -hz), (hx, -hz), (hx, hz), (-hx, hz)), ((0, 0), (1, 0), (1, 1), (0, 1))):
+                verts.append(((x * math.cos(turn) - z * math.sin(turn) + ox, 0.0, x * math.sin(turn) + z * math.cos(turn) + oz),
+                              (0, 1, 0), uv))
+            M = libs.of(image)
+            texs = M.textures()
+            decals.append({'name': '%s %s' % (game.name(d), image), 'verts': verts, 'tris': [(0, 1, 2), (0, 2, 3)],
+                           'tex': Texture(M, texs[image][1]) if image in texs else None, 'mode': 'ground',
+                           'tint': (1.0, 1.0, 1.0), 'strength': strength, 'emissive': 0, 'glow': None, 'material': 'decal %.1f x %.1f, %.0f degrees' %
+                           (2 * hx, 2 * hz, math.degrees(turn)), 'file': texs.get(image, ('?',))[0]})
+    return meshes, decals
+
+
+def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
+    """RGBA bytes, size x size: the ground first, blended in turn, then the solid and cut-out parts, then the
+    blended ones over them"""
+    standing = [p for p in parts if p['mode'] != 'ground']
+    pts = [v[0] for p in standing for v in p['verts'] if not sea or v[0][1] > FRAME_FROM]
     lo, hi = [min(p[k] for p in pts) for k in range(3)], [max(p[k] for p in pts) for k in range(3)]
     centre = [(a + b) / 2 for a, b in zip(lo, hi)]
     radius = max(math.dist(p, centre) for p in pts)
@@ -244,10 +354,12 @@ def render(M, model, azimuth=35, elevation=40, size=310, sea=False, scale=2):
     zbuf = [1e30] * (W * H)
     # towards the light: above, the picture's upper left, a little from the camera's side
     light = norm(tuple(-0.45 * r + w - 0.35 * f for r, w, f in zip(right, (0, 1, 0), fwd)))
-    for me, tex, flat in sorted(parts, key=lambda p: not p[2]):
-        verts = me['verts']
+    order = {'ground': 0, 'solid': 1, 'cutout': 1, 'blend': 2}
+    for part in sorted(parts, key=lambda p: order[p['mode']]):
+        verts, tex, mode, (tr, tg, tb), strength = part['verts'], part['tex'], part['mode'], part['tint'], part['strength']
+        glow, emissive = part['glow'], part['emissive']
         P = [project(cam(v[0])) for v in verts]
-        for a, b, c in me['tris']:
+        for a, b, c in part['tris']:
             (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = P[a], P[b], P[c]
             area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
             if area == 0: continue
@@ -266,26 +378,28 @@ def render(M, model, azimuth=35, elevation=40, size=310, sea=False, scale=2):
                     q0, q1, q2 = w0 * iz0, w1 * iz1, w2 * iz2      # perspective-correct weights
                     z = 1 / (q0 + q1 + q2)
                     k = py * W + px
-                    if not flat and z >= zbuf[k]: continue
+                    if mode != 'ground' and z >= zbuf[k]: continue
                     q0, q1, q2 = q0 * z, q1 * z, q2 * z
                     u = q0 * va[2][0] + q1 * vb[2][0] + q2 * vc[2][0]
                     v = q0 * va[2][1] + q1 * vb[2][1] + q2 * vc[2][1]
                     r, g, bl, al = tex.sample(u, v) if tex else (200, 200, 200, 255)
-                    o = img[k]
-                    if flat:
-                        f = al / 255 * 0.8
-                        img[k] = [o[0] * (1 - f) + r * f, o[1] * (1 - f) + g * f, o[2] * (1 - f) + bl * f]
-                        continue
+                    if mode == 'cutout' and al < CUTOUT: continue
                     n = norm((q0 * va[1][0] + q1 * vb[1][0] + q2 * vc[1][0], q0 * va[1][1] + q1 * vb[1][1] + q2 * vc[1][1],
                               q0 * va[1][2] + q1 * vb[1][2] + q2 * vc[1][2]))
                     lam = n[0] * light[0] + n[1] * light[1] + n[2] * light[2]
                     shade = AMBIENT + DIFFUSE * (lam if lam >= 0 else -lam * 0.25)     # a leaf's back lit a little
-                    zbuf[k] = z
-                    col = [r * shade, g * shade, bl * shade]
+                    if glow: shade += emissive * glow.sample(u, v)[3] / 255
+                    col = [r * tr * shade, g * tg * shade, bl * tb * shade]
                     wy = q0 * va[0][1] + q1 * vb[0][1] + q2 * vc[0][1]
                     if sea and wy < 0:
                         f = min(1.0, -wy / DEPTH) ** 0.8 * 0.93
                         col = [col[i] * (1 - f) + WATER[i] * f for i in range(3)]
+                    if mode in ('ground', 'blend'):
+                        f = al / 255 * strength
+                        o = img[k]
+                        img[k] = [o[0] * (1 - f) + col[0] * f, o[1] * (1 - f) + col[1] * f, o[2] * (1 - f) + col[2] * f]
+                        continue
+                    zbuf[k] = z
                     img[k] = col
     if sea:
         (mr, mg, mb), strength, full, gone = MIST
@@ -320,27 +434,29 @@ def render(M, model, azimuth=35, elevation=40, size=310, sea=False, scale=2):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('model', help='a Model link: "[LIB]MODEL\\\\n"')
-    ap.add_argument('out', nargs='?', help='OUT.png')
+    ap.add_argument('refs', nargs='*', help='Model links ("[LIB]MODEL\\\\n") and meshes ("[LIB]MESH\\\\n")')
+    ap.add_argument('--component', help='an architecture component by name: its meshes and ground decals')
+    ap.add_argument('-o', '--out', help='OUT.png; without it, what would be drawn')
     ap.add_argument('--azimuth', type=float, default=35)
     ap.add_argument('--elevation', type=float, default=40)
     ap.add_argument('--size', type=int, default=310)
     ap.add_argument('--sea', action='store_true', help='the structure stands in the sea, its surface at y = 0')
-    ap.add_argument('--list', action='store_true', help="the model's meshes, materials and textures")
     args = ap.parse_args()
-    M = library(aow4diff.load_config()['game'], args.model)
-    if args.list or not args.out:
-        meshes, mats, texs = M.meshes(), M.materials(), M.textures()
-        for mesh, mat in M.instances(args.model):
-            me = meshes.get(mesh, {'verts': [], 'tris': []})
-            ys = [v[0][1] for v in me['verts']] or [0]
-            m = mats.get(mat, {})
-            print('%s  %d triangles, y %.2f..%.2f  %s (%s)  %s' % (mesh, len(me['tris']), min(ys), max(ys), mat,
-                  m.get('effect'), texs.get(m.get('DiffuseTexture', ('',))[0], ('no texture',))[0]))
+    if not args.refs and not args.component: ap.error('give a model, a mesh or --component')
+    libs = Libraries(aow4diff.load_config()['game'])
+    refs, decals = component(libs, args.component) if args.component else ([], [])
+    parts = decals + parts_of(libs, args.refs + refs, args.sea)
+    if not args.out:
+        for p in parts:
+            ys = [v[0][1] for v in p['verts']]
+            print('%s  %d triangles, y %.2f..%.2f  %s  %s, tint %s%s%s  %s' % (p['name'], len(p['tris']), min(ys), max(ys),
+                  p['material'], p['mode'], '/'.join('%.2f' % t for t in p['tint']),
+                  ', strength %.2f' % p['strength'] if p['strength'] != 1 else '',
+                  ', emissive %g' % p['emissive'] if p['glow'] else '', p['file'] or 'no texture'))
         return
-    rgba = render(M, args.model, args.azimuth, args.elevation, args.size, args.sea)
+    rgba = render(parts, args.azimuth, args.elevation, args.size, args.sea)
     clbicons.write_png(args.out, args.size, args.size, rgba)
-    print('%s -> %s (%dx%d)' % (args.model, args.out, args.size, args.size))
+    print('-> %s (%dx%d)' % (args.out, args.size, args.size))
 
 
 if __name__ == '__main__':
