@@ -193,8 +193,10 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   Runes, Sanctuary Expansions and Rift Towers; Vision of Promise's shrines, which an event builds), City Core being the
   city types' (`TCityR`) building lists, only it having one (was the name City Core). That brought the Affinity Effigies
   in, an Architect city building built again and again once a Monument IV stands, which the ArchonProphecy pack had kept
-  out: its parents are the six Monument IVs (`improvement_gives`: a province improvement gives what nothing in the tree
-  does), which the page leaves out as they aren't on it. A tome building's tome is the one whose skill gives a property
+  out. It needs a Monument IV, a special province improvement, and province improvements are not on the City Tree (the
+  maintainer, 2026-12-23: "Monuments do not appear in the City Tree, nor should they. They are SPIs"), so a need only one
+  grants gives no parent (`improvement_gives` only keeps it from being warned of): its parent is Town Hall I. Until then
+  its parents were the six Monument IVs, which the page passed over. A tome building's tome is the one whose skill gives a property
   it needs or is unlocked by (`tome_of_prop`, by property id; was its pack's name, `/Tome_`, and Tomes.json's
   upgrade_slug); a culture's building is on its City Settings, else unlocked by or needing its giver's Unlock Property
   (`giver_of_prop`, cultures and sub-cultures; the Affinity Obelisks, Fortified Harbor, Shrine to the Spirits), else

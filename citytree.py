@@ -25,8 +25,8 @@ looked up by resid (the resource id in decimal; the dump's "id" is not unique):
     cultures    key (its giver's telemetry name), name (text id), parent culture key for a sub-culture, icon (the giver's
                 Icon: Icons/UnitIcons/<icon>.png); a culture, then its sub-cultures in the game's Display Order
     structures  resid, section (city / fortification / throne / tome), line (row group), th (Town Hall
-                tier it needs), parents (resids or root keys, any of which may be present; a province improvement's
-                for a building only one gives the need of: the Affinity Effigies' Monument IVs),
+                tier it needs), parents (resids or root keys of what is on the tree, any of which may be present;
+                a province improvement is never one: the Affinity Effigies, needing a Monument IV, have Town Hall I),
                 cultures (keys that get it; empty for everyone), replaces (generic resids it takes
                 the place of), variant (vampire: a ruler type's own, the Vampire Castle; wizard: what that
                 swaps, the Wizard's Tower), tome (resid of the tome)
@@ -348,15 +348,15 @@ def build(game, site, off):
     gives = {}
     for rid, b in B.items():
         for p in b['gives']: gives.setdefault(p, []).append(rid)
-    # and what a province improvement gives, for a building nothing in the tree gives its need: the Affinity Effigies need a
-    # Monument IV (Architect Monument - Stage 4 - Colony Property: Income). The page leaves them out, as they aren't on it
-    improvement_gives = {}
+    # province improvements (the Monuments are special province improvements) are not on the tree, so a need only one of
+    # them grants gives no parent and no warning: the Affinity Effigies need a Monument IV (Architect Monument - Stage 4 -
+    # Colony Property: Income) and stand under Town Hall I
+    improvement_gives = set()
     for e in dump:
         rid = hexid(e['resid'])
         if not e.get('is_sector_upgrade') or str(e['resid']) in off or rid not in game.raw or game.cls(rid) != 'TStructureUpgradeR': continue
         f = fields(game.node(rid))
-        for p in names(f.get('Structure Properties')) + names(f.get('Colony Properties')):
-            improvement_gives.setdefault(p, []).append(str(e['resid']))
+        improvement_gives.update(names(f.get('Structure Properties')) + names(f.get('Colony Properties')))
     def tier_of(p):
         """(N, family) of a "Tier N - <family>" property, else None"""
         m = re.match(r'^"?Tier (\d) - (.+?)"?$', p)
@@ -376,9 +376,9 @@ def build(game, site, off):
             out = []
             for p in props:
                 if p in ROOT_OF or (th_of(p) is not None) != townhall: continue
-                them = [g for g in gives.get(p, []) if g != rid] or ([] if townhall else improvement_gives.get(p, []))
+                them = [g for g in gives.get(p, []) if g != rid]
                 out += them
-                if not them and not townhall and not p.endswith('Player Property'):
+                if not them and not townhall and p not in improvement_gives and not p.endswith('Player Property'):
                     warn.append('%s needs %r, which no building or province improvement grants' % (b['id'], p))
             return out
         # of "Tier N - <family>" requirements only the highest N counts: a mod can raise MustHave to
