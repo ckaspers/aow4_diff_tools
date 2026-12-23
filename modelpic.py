@@ -20,9 +20,8 @@ left out. --azimuth turns the camera round the model, --elevation raises it. --s
 its surface at y = 0: what lies below fades into the water, a haze lies on the surface round it, and a mesh that does
 not rise above the surface (a coast strip, a flat fade quad) is left out (worldmap.py: a den on water).
 
-The camera frames the model's outline less the outermost TRIM of its surface on each side, each point weighing its
-triangles' areas: a den's own big surfaces fill the picture, the bones and gravel strewn round it run off its edges, as
-on upstream's pictures. Light (an additive blend) and the ground are not framed.
+The camera is centred on the den's body and frames it whole (frame()): the bones, gravel and barrels strewn round it
+(strewn()) run off the picture's edges, as on upstream's pictures, and its land (a terrain mesh) fades out there.
 
 The format, beyond clbicons.py's (as found in these libraries):
     definition  a resource's own record: its source file's path, user, user, dates, then its name ("[LIB]MESH\\5");
@@ -67,13 +66,14 @@ KIND = re.compile(r'\[(\w+)\](MODEL|MESH|MAT|TX|TXA)\\\d+')
 # the look
 BACKGROUND = 115, 0.22, 0.9, 0.75  # the red glow (as upstream's: 75 at the top's middle, 30 in its corners): its
                                    # brightness, its centre's height in the picture, its reach across and down
-FILL = 0.85                        # of the picture the model's outline fills
-TRIM = 0.03                        # of its points on each side the outline leaves out
+FILL, TRIM = 0.85, 0.03            # frame(): the outline, less TRIM of its surface on each side, fills this at most
+BODY, STRAY = 0.85, 0.005          # frame(): the den's body, less STRAY of its points on each side, fits in this
+STREWN = 0.75, 0.5, 0.1, 5         # strewn(): low and sparse, or spread sparse and wide
 AMBIENT, DIFFUSE = 0.44, 0.9       # the light
 CUTOUT = 128                       # a cut-out texture's alpha below this is a hole
 WATER, DEPTH = (14, 58, 60), 0.8   # --sea: the colour what lies deeper than DEPTH fades to
 MIST = (32, 72, 74), 0.72, 3.0, 7.5     # --sea: the surface's haze: colour, strength, full to this radius, gone at this
-LAND_FADE = 0.6, 0.92                # a terrain mesh fades out from this share of its reach to this
+LAND_FADE = 0.6, 0.92              # a terrain mesh fades out from this share of its reach to this
 SURFACE = 0.05                     # --sea: a mesh no higher than this lies under the surface
 FRAME_FROM = -0.25                 # --sea: the camera frames what stands above this
 
@@ -396,11 +396,44 @@ def write(parts, out, sea=False, force=False, **look):
     return True
 
 
-def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
-    """RGBA bytes, size x size: the ground first, blended in turn, then the solid and cut-out parts, then the
-    blended ones over them"""
-    standing = [p for p in parts if p['mode'] != 'ground' and p['additive'] <= 0.5]      # light is not framed
-    pts = [v[0] for p in standing for v in p['verts'] if not sea or v[0][1] > FRAME_FROM]
+def area(p):
+    """a part's surface"""
+    total = 0.0
+    for t in p['tris']:
+        A, B, C = (p['verts'][k][0] for k in t)
+        u, w = [B[i] - A[i] for i in range(3)], [C[i] - A[i] for i in range(3)]
+        total += math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2
+    return total
+
+
+def strewn(p):
+    """a part strewn round a den: bones, gravel, rocks, barrels lying low (no higher than STREWN[0], covering under
+    STREWN[1] of its footprint: the Small Monster Den's bone ring), or pieces spread sparse over a wide footprint (under
+    STREWN[2] of it, at least STREWN[3] across: the Graveyard's broken fences). A land mesh, lying as low, covers its
+    footprint whole (the Fractured plate); the Crusader Host's beacon chains, as sparse, are narrow"""
+    xs, ys, zs = zip(*(v[0] for v in p['verts']))
+    w, d = max(xs) - min(xs), max(zs) - min(zs)
+    cover = area(p) / ((w * d) or 1)
+    return max(ys) <= STREWN[0] and cover < STREWN[1] or cover < STREWN[2] and max(w, d) >= STREWN[3]
+
+
+def frame(parts, azimuth=35, elevation=40, sea=False):
+    """the camera: {eye, right, up, fwd, centre (of what it frames, in the model's space), ox, oy (the picture's centre
+    as camera() sees it), focal, body, surface (the two focal lengths it is the smaller of)}. The picture is centred on
+    the den's body: its parts but light (an additive blend), the ground, what is strewn round it (strewn(): bones,
+    gravel, barrels, which run off the picture's edges, as on upstream's pictures) and its land (a TerrainMesh: the
+    Graveyard's mound, the Dragon's Lair's carcass, the Fractured plate) beyond where it starts fading (LAND_FADE[0]),
+    as it blends into the ground anyway; the outermost STRAY of its points on each side left out, a stray point or two.
+    The body fits whole within BODY of the picture, and the outline of all the parts, less on each side the outermost
+    TRIM of their surface (each point weighing its triangles' areas, so that the bones and gravel round a den, many
+    points and little surface, count little), fills at most FILL of it: a den mostly of land, which fades out at the
+    picture's edges (the Fractured ones, the Astral Rift, the Dragon's Lair, the Graveyard), is framed by its surface;
+    one with a hard outline (the Brigand Camp's barricade, the Lithorine crystals, the Mistwalker tree, the Crusader
+    Host's banners) by its body, so that nothing of it is cut off and ground shows round it (2026-12-24, the
+    maintainer: "you have zoomed in too much on most Bronze and Silver pictures")"""
+    framed = [p for p in parts if p['mode'] != 'ground' and p['additive'] <= 0.5]
+    core = [p for p in framed if not strewn(p)] or framed
+    pts = [v[0] for p in framed for v in p['verts'] if not sea or v[0][1] > FRAME_FROM]
     lo, hi = [min(p[k] for p in pts) for k in range(3)], [max(p[k] for p in pts) for k in range(3)]
     centre = [(a + b) / 2 for a, b in zip(lo, hi)]
     radius = max(math.dist(p, centre) for p in pts)
@@ -409,30 +442,30 @@ def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
     right = norm((-fwd[2], 0, fwd[0]))
     up = (right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0])
     eye = [c - f * radius * 4 for c, f in zip(centre, fwd)]
-    W = H = size * scale
-    def cam(p):
-        d = (p[0] - eye[0], p[1] - eye[1], p[2] - eye[2])
-        return (d[0] * right[0] + d[1] * right[1] + d[2] * right[2], d[0] * up[0] + d[1] * up[1] + d[2] * up[2],
-                d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2])
-    # the outline, its centre the picture's, less on each side the outermost TRIM of the surface: each point weighs a
-    # third of its triangles' areas, so a den's own big surfaces are what is framed, and the bones and gravel strewn
-    # round it (many points, little surface) run off the picture's edges, as on upstream's
-    sx, sy = [], []
-    for p in standing:
-        weight = [0.0] * len(p['verts'])
-        for t in p['tris']:
-            A, B, C = (p['verts'][k][0] for k in t)
-            u, w = [B[i] - A[i] for i in range(3)], [C[i] - A[i] for i in range(3)]
-            area = math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
-            for k in t: weight[k] += area
-        for v, wt in zip(p['verts'], weight):
-            if wt and (not sea or v[0][1] > FRAME_FROM):
+    cam = camera(eye, right, up, fwd)
+    def outline(ps, weigh=False, land_to=LAND_FADE[0]):
+        """the points of ps as the camera sees them, [(across, weight)], [(up, weight)]: a land mesh's out to land_to
+        of its reach; each weighing its triangles' areas, or 1"""
+        sx, sy = [], []
+        for p in ps:
+            weight = [0.0 if weigh else 1.0] * len(p['verts'])
+            if weigh:
+                for t in p['tris']:
+                    A, B, C = (p['verts'][k][0] for k in t)
+                    u, w = [B[i] - A[i] for i in range(3)], [C[i] - A[i] for i in range(3)]
+                    area = math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+                    for k in t: weight[k] += area
+            if p['terrain']: cx, cz, reach = land(p)
+            for v, wt in zip(p['verts'], weight):
+                if not wt or sea and v[0][1] <= FRAME_FROM: continue
+                if p['terrain'] and math.hypot(v[0][0] - cx, v[0][2] - cz) > reach * land_to: continue
                 x, y, z = cam(v[0])
                 sx.append((x / z, wt))
                 sy.append((y / z, wt))
-    def span(vals):
+        return sx, sy
+    def span(vals, trim):
         vals.sort()
-        cut = sum(w for _, w in vals) * TRIM
+        cut = sum(w for _, w in vals) * trim
         ends = []
         for side in (vals, vals[::-1]):
             acc = 0
@@ -441,9 +474,37 @@ def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
                 if acc > cut: break
             ends.append(x)
         return ends
-    (x0, x1), (y0, y1) = span(sx), span(sy)
-    ox, oy = (x0 + x1) / 2, (y0 + y1) / 2
-    focal = FILL / max(x1 - x0, y1 - y0)
+    (x0, x1), (y0, y1) = (span(v, STRAY) for v in outline(core))
+    body = BODY / max(x1 - x0, y1 - y0)
+    (a0, a1), (b0, b1) = (span(v, TRIM) for v in outline(framed, weigh=True, land_to=99))
+    surface = FILL / max(a1 - a0, b1 - b0)
+    return {'eye': eye, 'right': right, 'up': up, 'fwd': fwd, 'centre': centre, 'ox': (x0 + x1) / 2, 'oy': (y0 + y1) / 2,
+            'focal': min(body, surface), 'body': body, 'surface': surface}
+
+
+def land(p):
+    """a land mesh's middle (x, z) and reach from it, by which it fades out towards its outline"""
+    xs, zs = [v[0][0] for v in p['verts']], [v[0][2] for v in p['verts']]
+    cx, cz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
+    return cx, cz, max(math.hypot(x - cx, z - cz) for x, z in zip(xs, zs))
+
+
+def camera(eye, right, up, fwd):
+    """a point as the camera sees it: (across, up, along its axis)"""
+    def cam(p):
+        d = (p[0] - eye[0], p[1] - eye[1], p[2] - eye[2])
+        return (d[0] * right[0] + d[1] * right[1] + d[2] * right[2], d[0] * up[0] + d[1] * up[1] + d[2] * up[2],
+                d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2])
+    return cam
+
+
+def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
+    """RGBA bytes, size x size: the ground first, blended in turn, then the solid and cut-out parts, then the
+    blended ones over them"""
+    f = frame(parts, azimuth, elevation, sea)
+    eye, right, up, fwd, centre, ox, oy, focal = (f[k] for k in ('eye', 'right', 'up', 'fwd', 'centre', 'ox', 'oy', 'focal'))
+    cam = camera(eye, right, up, fwd)
+    W = H = size * scale
     def project(c):
         x, y, z = c
         return (W / 2 + (x / z - ox) * focal * W, H / 2 - (y / z - oy) * focal * H, z)
@@ -464,9 +525,7 @@ def render(parts, azimuth=35, elevation=40, size=310, sea=False, scale=2):
         tr, tg, tb = tr * part['gain'], tg * part['gain'], tb * part['gain']
         (a0, a1), valpha = part['range'], part['vertex_alpha']
         if part['terrain']:     # land fades out towards its outline, from LAND_FADE of its reach
-            cx = (min(v[0][0] for v in verts) + max(v[0][0] for v in verts)) / 2
-            cz = (min(v[0][2] for v in verts) + max(v[0][2] for v in verts)) / 2
-            reach = max(math.hypot(v[0][0] - cx, v[0][2] - cz) for v in verts)
+            cx, cz, reach = land(part)
             fade_from, fade_to = reach * LAND_FADE[0], reach * LAND_FADE[1]
         P = [project(cam(v[0])) for v in verts]
         for a, b, c in part['tris']:

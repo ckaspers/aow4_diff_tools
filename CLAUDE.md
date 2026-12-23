@@ -327,10 +327,22 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   (`citytree.Game.file`: the pack or the mod's .acp a resource came from) it was drawn from; `write()` re-renders only
   when one of them or modelpic.py is newer than the picture. `--sea` (a den on water): what lies below y = 0 fades
   into the water, a haze lies on the surface round it, and a mesh no higher than the surface (the Shoal's coast strip
-  and fade quad) is left out. Framing: the outline less the outermost 3% of its surface on each side, each point
-  weighing its triangles' areas, so a den's big surfaces fill the picture and the bones and gravel strewn round it
-  (many points, little surface: the Small Monster Den's, the Graveyard's) run off the edges as on upstream's; by
-  points they shrank those dens to a third. A material's parameters are each a name and 16 bytes (four floats or an
+  and fade quad) is left out. Framing (`frame()`, 2026-12-24, the maintainer: "you have zoomed in too much on most
+  Bronze and Silver pictures. The Gold ones are all good. Fractured Infestation, Great Bird's Nest, Fleeting Fractured
+  Infestation, and Haunted Graveyard are fine. Small Monster Den seems to be placed too high in the frame"): centred
+  on the den's body, its parts but light, the ground, what is strewn round it (`strewn()`: lying no higher than 0.75
+  and covering under half its footprint, the bones, gravel, barrels, the Small Monster Den's bone ring; or under a
+  tenth of a footprint 5 across, the Graveyard's broken fences) and its land (TerrainMesh) beyond where it starts
+  fading; the body fits whole within 85% of the picture (0.5% of its points on each side left out), and the outline of
+  all parts, less 3% of their surface on each side (each point weighing its triangles' areas), fills at most 85%. So a
+  den mostly of land, which fades out at the edges (the Fractured ones, the Astral Rift's rock, the Dragon's Lair's
+  carcass and the Graveyard's mound are all TerrainMesh), keeps its framing by surface, and one with a hard outline
+  (the Brigand Camp's barricade, the Lithorine crystals, the Mistwalker tree, the Crusader Host's banners, the
+  Pirate Cove's tower, the Ritual Circle's ring) is zoomed out until nothing of it is cut off (x0.63 to x0.88). The
+  Bird Nest (x0.81), Forsaken Cove (x0.88) and the Large Monster Den (x0.66, its tusks) are zoomed out too: their
+  outlines are as hard. Framing by surface alone had cut the thin tall parts and rings, which have little surface;
+  by points, before it, the strewn bones shrank the camps to a third; centring on all of it put the Small Monster
+  Den high, its bone ring reaching to the front. A material's parameters are each a name and 16 bytes (four floats or an
   int), read by `look()`: BlendMode 1 or a Vegetation effect cuts out by the diffuse alpha (leaves), 2 blends
   (banners, glows), 0 is solid (the Shoal's rock, whose alpha means something else); BlendAdditive is how much a blend
   adds light instead of covering (1: the Lithorine crystals' orange glow, the Astral Rift's nebula; 0.84: the Crusader
