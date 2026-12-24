@@ -323,7 +323,8 @@ def unit_pools(game, texts):
 
 class GameIcons:
     """TGameIconR images out of the gameplay icon libraries, as realmtraits.py reads them, or out of others whose names start
-    with prefix (CITYUPGRADES_ICONS: the city structures', citytree.py's roots)"""
+    with prefix, or with one of a tuple of them (CITYUPGRADES_ICONS: the city structures', citytree.py's roots;
+    worldmap.icon_libraries)"""
     def __init__(self, game, prefix='GAMEPLAY_ICONS'):
         self.game, self.images, self.ids = game, {}, {}
         for path in clbicons.libraries(game.cfg['game']):

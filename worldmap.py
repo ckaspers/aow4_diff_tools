@@ -56,11 +56,9 @@ REGION_TYPE = 'HAPPENINGS@TYPE@TSR@NAME'
 EVENT_HAPPENINGS = {'0000048F000003F1': '000004C000000CC3'}    # Vision of Ruin - Age of War - Happening - Icon
 # a story realm's scripts, by their pack
 STORY_SCRIPT = re.compile(r'/Realm_Scripts/')
-# the site's picture for each of the game's five cosmic icons
-CATEGORY_ICON = {'Cosmic Constellation - Icon': 'category_icon_Constellation.png', 'Cosmic Astroid - Icon': 'category_icon_Asteroid.png',
-                 'Cosmic Entity - Icon': 'category_icon_Entity.png', 'Cosmic Planet Phase - Icon': 'category_icon_PlanetPhase.png',
-                 'Cosmic Weather - Icon': 'category_icon_Weather.png', 'Cosmic Major - Icon': 'category_icon_Major.png',
-                 'Fey Invasion - Crisis Icon': 'category_icon_TollOfSeasons.png'}
+# the groups whose happenings show their kind's icon, one file for all (Cosmic Constellation - Icon: Sign of the
+# Huntress, Starry-eyed Enlightenment...; Oceanic Minor Happening- Icon: all the Oceanic ones); the others have their own
+KIND_ICON_GROUPS = ('Minor', 'Major', 'Oceanic')
 # play's values in general words
 PLAY = {'IntriguePreviousRuler': 'the former ruler', 'IntrigueVictimPlayer': 'the targeted ruler', 'IntrigueVictimPlayerRace': 'people',
         'IntrigueVictimPlayerLeader': 'the new ruler',
@@ -72,6 +70,17 @@ UNIT_WORD = re.compile(r'(<eventColor>[^<]*?) Unit(</eventColor>)')
 def dlc_of(game, rid):
     dlc = game.pack[rid].split('/')[0]
     return dlc.upper() if dlc not in ('Title', 'MOD') else None
+
+
+def icon_libraries(game):
+    """the libraries GameIcons reads: the gameplay icons' (GAMEPLAY_ICONS_*), and those the happenings' icons are in
+    (the Cosmic kinds', QuestIcon_CosmicConstellation..., are in INTERFACEASSETS_ELDRITCHREALMS)"""
+    libs = {'GAMEPLAY_ICONS'}
+    for rid in game.of_class('TScriptedWorldCrisisResource'):
+        link = refs(fields(game.node(rid)).get('Icon - Default'))
+        m = tmlicons.TXA.search(game.raw[link[0][1]]) if link and link[0][1] in game.raw else None
+        if m: libs.add(m.group(1).decode())
+    return tuple(sorted(libs))
 
 
 def key_of(name):
@@ -689,10 +698,8 @@ def happenings(game, T, icons, pictures, site, warn):
         rows = schedule(game, rid)
         warning = next((int(value(r.get('Turn'))) for r in rows if value(r.get('Name')) == 'Triggering' and value(r.get('Turn'))), None)
         link = refs(f.get('Icon - Default'))
-        icon = CATEGORY_ICON.get(link[0][0]) if link else None
-        # the Oceanic ones share their kind's icon
-        if group == 'Oceanic' and link: icon = icons.write(link, folder, 'category_icon_' + key_of(link[0][0]))
-        icon = icon or icons.write(link, folder, 'icon_' + key_of(name))
+        own = 'category_icon_' + key_of(link[0][0]) if link and group in KIND_ICON_GROUPS else 'icon_' + key_of(name)
+        icon = icons.write(link, folder, own)
         if not icon: warn.append('%s: no icon' % name)
         duration = value(f.get('Duration'))
         e = {'key': key_of(name), 'name': name, 'group': group, 'category': category if group != 'Intrigue' else '',
@@ -756,7 +763,7 @@ def main():
     texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
     T = alltexts.Texts(game, texts)
     WORDS.update(PLAY)
-    icons = GameIcons(game)
+    icons = GameIcons(game, icon_libraries(game))
     warn = []
     head = {'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
             'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None}
