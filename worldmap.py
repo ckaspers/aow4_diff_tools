@@ -287,6 +287,12 @@ def happening_starters(game):
     return game.happening_starters
 
 
+def happening_tab(h):
+    """a Happenings.json happening's tab on the Happenings page (CosmicHappenings.html, the Oceanic ones' too since 2026-12-24,
+    the maintainer: one Happenings page): an Oceanic one's OceanicMinor or OceanicMajor, any other's its group"""
+    return 'Oceanic' + h['category'] if h['group'] == 'Oceanic' else h['group']
+
+
 def realm_trait_packs(game):
     """the pack each realm trait a player can pick turns on (its field_3, a file name), to the trait: a bundle's part to
     the bundle (Legends of Myrrida's three sets, each its regions' pack); not a deprecated trait's, whose packs a world
@@ -489,6 +495,10 @@ def happening_events(game, T, rid, rows, needed_by, unlocks, warn, follow=False)
 
 # a happening's picture the game has but no resource links: Warped Seasons' own (its events show none; a story realm's
 # Warped Seasons event shows DLC10_Event_WarpedSeasons)
+# a happening whose own events show no picture, and the event that introduces it, which shows one: The Devouring Winds and
+# Echoes of the Fracturing's Crisis Intro ("Echoes of the Fracturing: Devouring Winds"), which the data ties to it only by
+# their realm trait, both started when a game begins (the maintainer, 2026-12-24: add the intro picture)
+INTRO_EVENTS = {'0000049300001197': '000004C800000364'}    # Fracturing Winds - Scripted World Crisis: ... - Event - Crisis Intro
 UNLINKED_PICTURES = {'Warped Seasons': ('INTERFACEASSETS_SECRETSOFTHEARCHMAGES', 'Happening_WarpedSeasons_[DIFF_DXT1].png')}
 # a scene modifier's texture: [INTERFACEASSETS_SILVERSEAS]TX1\5, then the length and name of the file it was made from
 PICTURE = re.compile(rb'\[([A-Z0-9_]+)\]TX1.\d+.\x00\x00\x00([^\x00]+?\.png)', re.S)
@@ -498,7 +508,9 @@ class Pictures:
     """the picture an event shows, by its Story tags: a scene modifier set (TGCMModifierSet, Events_Scenes.rpk) whose
     Tag Filter names the tag sets the event's background to a texture of an interface library (Mating Season's events,
     OH_NimuMatingSeason: Happening_Oceanic_MatingSeason_[DIFF_DXT1].png in INTERFACEASSETS_SILVERSEAS). Written as a PNG
-    half the texture's size (512px of 1024: the cards show 240px), once: one already on the site is kept"""
+    half the texture's size (512px of 1024: the cards show 240px), once: one already on the site is kept. A texture
+    holding a wide picture and empty rows (Cataclysm_FracturingWinds2, 2048 square, its picture the top half) is cut to
+    the picture, then its middle square, as the cards' pictures are square"""
     def __init__(self, game):
         self.libs = {tmlicons.library_name(p): p for p in clbicons.libraries(game.cfg['game'])}
         self.of_tag = {}
@@ -521,8 +533,22 @@ class Pictures:
         if tex['format'] == bc7.BC1: rgba = bc7.decode_bc1(data, w, h)
         elif tex['format'] == clbicons.RGBA: rgba = data[:w * h * 4]
         else: return None
+        w, h, rgba = square(w, h, rgba)
         clbicons.write_png(out, w // 2, h // 2, half(w, h, rgba))
         return key + '.png'
+
+
+def square(w, h, rgba):
+    """the picture of a texture: without its black rows at the top and bottom, and its middle square if wider"""
+    row = w * 4
+    drawn = [y for y in range(h) if max(max(rgba[y * row + c:(y + 1) * row:4]) for c in range(3)) > 4]
+    if not drawn: return w, h, rgba
+    top, bottom = drawn[0], drawn[-1] + 1
+    side = min(w, bottom - top)
+    left = (w - side) // 2
+    if (top, bottom, side) == (0, h, w): return w, h, rgba
+    rows = [rgba[y * row + left * 4:y * row + (left + side) * 4] for y in range(top, top + side)]
+    return side, side, b''.join(rows)
 
 
 def half(w, h, rgba):
@@ -583,9 +609,12 @@ def happenings(game, T, icons, pictures, site, warn):
         # its events, each with its choices; an intrigue's are its opening event (above) and one random war event over and over
         if group != 'Intrigue':
             e['events'], e['units'] = happening_events(game, T, rid, rows, needed_by, unlocks, warn, follow=group == 'Oceanic')
-        # its picture: the one its events show (or one the game has unlinked), else upstream's (Toll of Seasons); the
-        # intrigues and the Visions of Ruin's ages have none in the game, their events show where they happen
+        # its picture: the one its events show (or its intro's, INTRO_EVENTS, or one the game has unlinked), else upstream's
+        # (Toll of Seasons); the intrigues', the Visions of Ruin's ages' and the Giant Kings' finishers' have none in the
+        # game: their events' scenes (Scene: Intrigue Happening, Scene: Generic ClimeCity Scene) are built in play, a
+        # figure before a backdrop of the realm's climate
         story_tags = [t for r in rows for n, i in refs(r.get('Story Events')) if i in game.raw for t in tags(fields(game.node(i)).get('Story tags'))]
+        if INTRO_EVENTS.get(rid) in game.raw: story_tags += tags(fields(game.node(INTRO_EVENTS[rid])).get('Story tags'))
         upstream = e['image'] if e['image'] and os.path.exists(os.path.join(folder, e['image'])) else None
         e['image'] = pictures.write(story_tags + tags(f.get('Tags')), folder, 'image_' + e['key'], UNLINKED_PICTURES.get(name)) or upstream
         if not e['image'] and group == 'Oceanic': warn.append('%s: no picture' % name)
@@ -620,7 +649,7 @@ def main():
     dens, happened = infestations(game, T, texts, site, warn), happenings(game, T, icons, Pictures(game), site, warn)
     # a den's pool a happening places names its tab, as the site lists it (Fiendish Takeover's, Intrigue): the card
     # links to it; not a handcrafted region's (the Colonnade Garden), which the site doesn't list
-    tab_of = {e['key']: e['group'] for e in happened}
+    tab_of = {e['key']: happening_tab(e) for e in happened}
     for e in dens:
         for p in e['pools']:
             if p.pop('happening', False) and key_of(p['label']) in tab_of: p['happening'] = tab_of[key_of(p['label'])]

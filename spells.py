@@ -27,7 +27,7 @@ dump leaves out, or a value it lost ("a -hex radius"), is filled here.
     sources  kind (Tome, Magic Victory, Hero Skill, Artifact, Secret Spell, Ancient Wonder, Landmark, Cosmic Happening, Oceanic
              Happening, City Structure, Culture, Trait, Ruler), name (the game's: a sub-culture's "<culture>: <sub-culture>",
              a ruler's its main type's, Storm Giant King), of a tome its id, tier, icon, affinities, of a wonder or a
-             happening its tab on its page (a wonder's tier, a Cosmic happening's group, an Oceanic one's Minor or Major).
+             happening its tab on its page (a wonder's tier, a happening's tab on the Happenings page: happening_tab).
              A happening's are its events (an Oceanic one's prizes too) and what a pack holding it alone holds (the Fey
              Invasion's scripts: Toll of Seasons)
     sites    id, name, type, link, image, units: the wonders, landmarks and Oceanic happenings that give units, for a unit's page
@@ -46,7 +46,7 @@ from ancientwonders import GameIcons, text_of
 from spawnsets import category_sets
 from citytree import Game, fields, refs, names, tags, value, msgid, hexid, units_needing, units_of
 from enchantments import unit_upgrades
-from worldmap import dlc_of, key_of, schedule, story_events, text_of as wm_text
+from worldmap import dlc_of, key_of, happening_tab, schedule, story_events, text_of as wm_text
 
 SPELL_CLASSES = ('TCombatSpecialOperationR', 'TSustainedSpecialOperationR', 'TInstantSpecialOperationR',
                  'TRaceTransformationSpecialOperationR', 'TDoomsdaySpecialOperationR', 'TMapSpecialOperationR',
@@ -421,9 +421,9 @@ class Sources:
         return {'kind': 'Ancient Wonder', 'name': w['name'] if w else name.strip(), 'tab': w['tier'] if w else None}
 
     def happening(self, h):
-        """a Happenings.json happening as a source: an Oceanic one's tab is its kind (Minor, Major), a Cosmic one's its group"""
-        if h['group'] == 'Oceanic': return {'kind': 'Oceanic Happening', 'name': plain(h['name']), 'tab': h['category']}
-        return {'kind': 'Cosmic Happening', 'name': plain(h['name']), 'tab': h['group']}
+        """a Happenings.json happening as a source, with its tab on the Happenings page (happening_tab)"""
+        kind = 'Oceanic Happening' if h['group'] == 'Oceanic' else 'Cosmic Happening'
+        return {'kind': kind, 'name': plain(h['name']), 'tab': happening_tab(h)}
 
     def tome(self, t):
         return {'kind': 'Tome', 'name': t['name'], 'id': t['id'], 'tier': t.get('tier'), 'icon': t.get('icon'),
@@ -801,10 +801,10 @@ def unit_sites(site):
             out.append({'id': l['key'], 'name': l['name'], 'type': 'Landmark', 'link': 'Landmarks.html', 'image': image, 'units': l['units']})
     for h in read('Data', 'GEN', 'Happenings.json')['happenings']:
         if h.get('units'):
-            # an Oceanic one's tab is its kind; any other is on the Cosmic Happenings page, its tab its group (the Special
-            # tab's The Last Legion and Thagnokar's Heir, whose opening choices let cities draft the Legion's and the Giant kin)
-            page, tab = ('Oceanic', h['category']) if h['group'] == 'Oceanic' else ('Cosmic', h['group'])
-            out.append({'id': h['key'], 'name': h['name'], 'type': page + ' Happening', 'link': '%sHappenings.html?type=%s&' % (page, tab),
+            # its tab on the Happenings page (the Realm Traits tab's The Last Legion and Thagnokar's Heir, whose opening
+            # choices let cities draft the Legion's and the Giant kin)
+            kind = 'Oceanic' if h['group'] == 'Oceanic' else 'Cosmic'
+            out.append({'id': h['key'], 'name': h['name'], 'type': kind + ' Happening', 'link': 'CosmicHappenings.html?type=%s&' % happening_tab(h),
                         'image': 'CosmicHappenings/%s' % h['icon'], 'units': h['units']})
     return out
 
