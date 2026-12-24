@@ -46,7 +46,7 @@ from ancientwonders import GameIcons, text_of
 from spawnsets import category_sets
 from citytree import Game, fields, refs, names, tags, value, msgid, hexid, units_needing, units_of
 from enchantments import unit_upgrades
-from worldmap import dlc_of, key_of, happening_group, schedule, story_events, text_of as wm_text
+from worldmap import dlc_of, key_of, schedule, story_events, text_of as wm_text
 
 SPELL_CLASSES = ('TCombatSpecialOperationR', 'TSustainedSpecialOperationR', 'TInstantSpecialOperationR',
                  'TRaceTransformationSpecialOperationR', 'TDoomsdaySpecialOperationR', 'TMapSpecialOperationR',
@@ -279,14 +279,14 @@ class Sources:
         self.happenings = {plain(h['name']).lower(): h for h in read('Data', 'GEN', 'Happenings.json')['happenings']}
         # a happening's events are its (story_events: an Oceanic one's prizes too, The Great Flood's "The Great Flooding"
         # events), and so is what a pack holding one happening alone holds (the Fey Invasion's scripts, Toll of Seasons'):
-        # Happenings.json's, by the happening's Name
+        # Happenings.json's, by the happening's Name (a copy the site doesn't list is its card's too: Toll of Seasons'
+        # manager, the Fey Invasion's pack)
         self.happening_of, keys_of_pack = {}, collections.defaultdict(set)
         for rid in game.of_class('TScriptedWorldCrisisResource'):
-            group, category = happening_group(game, rid)
-            h = self.happenings.get(plain(wm_text(T, rid, 'Name')).lower()) if group else None
+            h = self.happenings.get(plain(wm_text(T, rid, 'Name')).lower())
             if not h: continue
             keys_of_pack[game.pack[rid]].add(h['key'])
-            for ev in story_events(game, rid, schedule(game, rid), follow=group == 'Oceanic'): self.happening_of.setdefault(ev, h)
+            for ev in story_events(game, rid, schedule(game, rid), follow=h['group'] == 'Oceanic'): self.happening_of.setdefault(ev, h)
         keyed = {h['key']: h for h in self.happenings.values()}
         self.happening_of_pack = {p: keyed[next(iter(ks))] for p, ks in keys_of_pack.items() if len(ks) == 1}
         # a tome's kind by its Tags (tomes.tome_kind): Pact, General, Culture
@@ -801,7 +801,10 @@ def unit_sites(site):
             out.append({'id': l['key'], 'name': l['name'], 'type': 'Landmark', 'link': 'Landmarks.html', 'image': image, 'units': l['units']})
     for h in read('Data', 'GEN', 'Happenings.json')['happenings']:
         if h.get('units'):
-            out.append({'id': h['key'], 'name': h['name'], 'type': 'Oceanic Happening', 'link': 'OceanicHappenings.html?type=%s&' % h['category'],
+            # an Oceanic one's tab is its kind; any other is on the Cosmic Happenings page, its tab its group (the Special
+            # tab's The Last Legion and Thagnokar's Heir, whose opening choices let cities draft the Legion's and the Giant kin)
+            page, tab = ('Oceanic', h['category']) if h['group'] == 'Oceanic' else ('Cosmic', h['group'])
+            out.append({'id': h['key'], 'name': h['name'], 'type': page + ' Happening', 'link': '%sHappenings.html?type=%s&' % (page, tab),
                         'image': 'CosmicHappenings/%s' % h['icon'], 'units': h['units']})
     return out
 

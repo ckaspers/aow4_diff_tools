@@ -28,10 +28,6 @@ import aow4diff, alltexts, clbicons, realmtraits, script, spawnsets, tmlicons, t
 from citytree import Game, fields, refs, names, value, tags, msgid, income
 
 TIERS = ('Bronze', 'Silver', 'Gold')
-COUNTS = {'Conduit': 'conduit', 'Farm': 'farm', 'Forester': 'forester', 'Mines': 'mine', 'Quarry': 'quarry',
-          'Research Post': 'research_post'}
-# a wonder placed only by a story realm's script has no adventure of its own or repeats the normal one
-LEFT_OUT = re.compile(r'APSR\d|Story Realm|DEPRECATED')
 # play's values in general words; a defender's name or the wonder's own name comes first
 # EventStackLeader is the defenders' leader (Forlorn Puppeteer), EventHeroB a Hero met in the story (the sleeper in Rose
 # of Thorns, the rugged stranger), neither of them yours
@@ -254,6 +250,43 @@ def site_events(game):
     """the exploration sites' story events: {rid: its raw data, where a set's tag or another event's id is found}"""
     return {e: str(game.node(e)) for e in game.of_class('TStoryEventResource')
             if game.name(e).startswith(('Exploration Site Event', 'Ancient Wonder'))}
+
+
+def story_only(game, rids):
+    """the wonders only a story realm places: all that names one is a story realm's (inplay's STORY_PACK), but for a
+    random map definition no map's pick list holds. The Archon Prophecy story realm's Golden Ziggurat repeats the normal
+    one's adventure: its own definition ("Structure Definition: Archon Observatory") is in no list, the realm's event
+    places it (2026-12-24, in place of a rule by its name, "APSR1")"""
+    from inplay import STORY_PACK    # spells.py imports this module, and inplay.py spells.py
+    from spells import holders
+    held = holders(game, set(rids))
+    defs = {h for r in rids for h in held.get(r, ()) if game.cls(h) == 'TRMGStructureDefinition'}
+    listed = holders(game, defs)
+    out = set()
+    for r in rids:
+        placers = [h for h in held.get(r, ()) if h not in defs or listed.get(h)]
+        if placers and all(STORY_PACK.search(game.pack[h]) for h in placers): out.add(r)
+    return out
+
+
+def counts_as(game, texts):
+    """{sector property id: its field of the game's "Counts as" text, INTERFACE@COUNTS_AS}: a province improvement kind
+    (TStructureSpecializationProperty, Specialization Property: Farm Base) and the sector property most of its
+    improvements give (Farm - Sector ID), which a wonder that counts as one gives too, the field named by the kind's text
+    id (COLONYUPGRADES_STRATEGIC@PROVINCE_IMPROVEMENT_FARM@NAME: farm), as the text has one for the Conduit, Farm,
+    Forester, Mine, Quarry and Research Post (2026-12-24, in place of a rule by the properties' names)"""
+    given = collections.defaultdict(collections.Counter)
+    for u in game.of_class('TStructureUpgradeR'):
+        f = fields(game.node(u))
+        sectors = [i for n, i in refs(f.get('Sector Properties')) if i in game.raw and game.cls(i) == 'TSectorProperty']
+        for n, k in refs(f.get('Structure Properties')):
+            if k in game.raw and game.cls(k) == 'TStructureSpecializationProperty': given[k].update(sectors)
+    out = {}
+    for k, sectors in sorted(given.items()):
+        m = re.search(r'@PROVINCE_IMPROVEMENT_(\w+?)@NAME$', msgid(fields(game.node(k)).get('Screen Name')) or '')
+        if m and sectors and 'INTERFACE@COUNTS_AS@' + m.group(1) in texts:
+            out.setdefault(sectors.most_common(1)[0][0], m.group(1).lower())
+    return out
 
 
 def adventure_category(game, rid):
@@ -486,11 +519,14 @@ def build(game, T, site, texts):
         f = fields(game.node(r))
         unit_sets[value(f.get('SetName'))] = [named(i) for n, i in refs(f.get('Units')) if named(i)]
     wonders = []
-    for rid in game.of_class('TSectorBaseR'):
+    tiered = [r for r in game.of_class('TSectorBaseR')
+              if any(t + ' Tier Structure Requisite' in names(fields(game.node(r)).get('Requisites')) for t in TIERS)]
+    story_realms, counted = story_only(game, tiered), counts_as(game, texts)
+    for rid in tiered:
         f = fields(game.node(rid))
         req = names(f.get('Requisites'))
         tier = next((t for t in TIERS if t + ' Tier Structure Requisite' in req), None)
-        if not tier or LEFT_OUT.search(game.name(rid)): continue
+        if rid in story_realms: continue
         entries = f['Entries'][1] if f.get('Entries') and f['Entries'][0] == 'l' else []
         by_list = {value(fields(e).get('List')): fields(e) for e in entries}
         cat = adventure_category(game, rid)
@@ -500,8 +536,7 @@ def build(game, T, site, texts):
         uf = fields(game.node(up)) if up else {}
         name = alltexts.plain_name(text_of(T, rid, 'Screen Name'))
         key = re.sub(r'[^a-z0-9]+', '_', name.lower().replace("'", '')).strip('_')
-        props = names(uf.get('Sector Properties')) + req
-        counts = next((v for k, v in COUNTS.items() if any(p.startswith(k + ' - ') for p in props)), None)
+        counts = next((counted[i] for n, i in refs(uf.get('Sector Properties')) if i in counted), None)
         inc = []
         for p, i in refs(uf.get('Sector Properties')):
             if i in game.raw: inc += income(game, i)

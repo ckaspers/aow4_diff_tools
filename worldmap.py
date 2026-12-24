@@ -18,7 +18,8 @@ CosmicHappenings.json), whose text ids are the game's, else the game's own (a ha
                   happening is its tab on the site, "Intrigue")
     landmarks     key, name, dlc, lore, adjacent, city (the texts for adjacent provinces and for a city with enough of
                   them), enchantments {name, description, icon}, units (ids in Units.json), picture, icon
-    happenings    key, name, group (Minor, Major, Intrigue, Special, Oceanic), category (an Oceanic one's Minor or Major), dlc,
+    happenings    key, name, group (Minor, Major, Intrigue, Special, Oceanic: happening_group), category (a Cosmic one's
+                  flavour, "Weather"; an Oceanic one's Minor or Major), dlc,
                   sub, description, duration (turns, None when play decides), warning (turns of foreshadowing), image, icon,
                   story {text, options}; its events [{label, text, options [{text, costs, rewards, units, spells}]}]
                   and units (all its options let cities draft). An option's spells are the ids (Spells.json's, else the
@@ -39,16 +40,21 @@ START_DEFAULT, MAX_DEFAULT, GROWTH_DEFAULT = 2, 6, 8
 REWARD = re.compile(r'Spawner - (.+?) \+ ')
 UNCHECKED = re.compile(r'(?:<br>)*If left unchecked, they will grow in strength, expand their territory,? and send out invasion armies\.\s*', re.I)
 
-HAPPENING_GROUP = [(re.compile(r'^Minor Cosmic Happening - (.+?) - Type'), 'Minor'),
-                   (re.compile(r'^Major Cosmic Happening - (.+?) - Type'), 'Major'),
-                   (re.compile(r'^Intrigue Happening - (.+?) - Type'), 'Intrigue'),
-                   (re.compile(r'^(Minor|Major) Oceanic Happening - Type'), 'Oceanic')]
-# happenings outside those families that any game can have: a tome's, a Vision of Ruin's, a realm trait's
-SPECIAL = re.compile(r'Vision of Ruin|^Blood Moon|^Warped Seasons')
+# the game's happening tags (Happenings_Core.rpk's tag books, Flavor and Scope): a happening the random draw picks carries
+# its family and scope itself, an Intrigue happening its type does
+COSMIC = 'HappeningFlavorType.CosmicHappening.'
+OCEANIC = 'DLC11_Events.OceanicHappenings.'
+INTRIGUE = 'HappeningFlavorType.IntrigueHappening'
+MAJOR = 'HappeningScopeType.Happening.MajorHappening'
+# the handcrafted regions' happening type, "Region Happenings" (its Type Name's text id): Colonnade Garden's, Mount
+# Godkeep's... The maintainer has never met them in play (2026-12-24), so they are left out
+REGION_TYPE = 'HAPPENINGS@TYPE@TSR@NAME'
+# a happening the game makes of an event alone, and the icon it has for it, which nothing links: the Chaos Vision of
+# Ruin's Age of War. Its quest's closing event gives the age's effects itself (Desolations of War: Outro Event), where
+# Age of Magic's and Age of Death's start a happening (the maintainer, 2026-12-24: add a card for it)
+EVENT_HAPPENINGS = {'0000048F000003F1': '000004C000000CC3'}    # Vision of Ruin - Age of War - Happening - Icon
 # a story realm's scripts, by their pack
 STORY_SCRIPT = re.compile(r'/Realm_Scripts/')
-# a story realm's checkpoints wear the Constellation type
-HAPPENING_OUT = re.compile(r'^SotAM|^TSR |^AP\d|^ER\d|Finisher')
 # the site's picture for each of the game's five cosmic icons
 CATEGORY_ICON = {'Cosmic Constellation - Icon': 'category_icon_Constellation.png', 'Cosmic Astroid - Icon': 'category_icon_Asteroid.png',
                  'Cosmic Entity - Icon': 'category_icon_Entity.png', 'Cosmic Planet Phase - Icon': 'category_icon_PlanetPhase.png',
@@ -272,18 +278,71 @@ EVENT_LABEL = {'Prelude': 'Prelude', 'Foreshadow': 'Foreshadowing', 'Foreshadowi
                '1st Prize': "The winner's prize", 'Participation Prize': "The others' prize"}
 
 
+def happening_starters(game):
+    """what names each happening in its raw data, as a script starts one and a script's links aren't decoded; once a game"""
+    if not hasattr(game, 'happening_starters'):
+        from spells import holders    # spells.py imports this module
+        game.happening_starters = holders(game, set(game.of_class('TScriptedWorldCrisisResource')))
+    return game.happening_starters
+
+
 def happening_group(game, rid):
-    """(group, category) of a TScriptedWorldCrisisResource that is a happening any game can have, as Happenings.json has
-    it; group None for the others (a story realm's). An Oceanic one's category is told by happenings()"""
-    label = game.name(rid)
-    kind = (names(fields(game.node(rid)).get('EventTypeLink')) or [''])[0]
-    if HAPPENING_OUT.search(label): return None, ''
-    if SPECIAL.search(label): return 'Special', ''
-    group, category = None, ''
-    for pattern, g in HAPPENING_GROUP:
-        m = pattern.search(kind)
-        if m: group, category = g, m.group(1)
-    return group, category
+    """(group, category) of a TScriptedWorldCrisisResource as Happenings.json has it, by the game's happening tags (2026-12-24,
+    in place of rules by its name and its type's):
+      Minor, Major  one the random draw can pick (not ManualOnly) tagged Cosmic itself, its scope its Minor or Major tag
+                    and its category its flavour's words: CosmicWeatherHappening "Weather", ChainEnderHappening "Chain Ender"
+      Oceanic       one it can pick tagged Oceanic itself, its category its scope: The Nevermoor's type, icon and crisis
+                    type are the Minor ones', its tags Major
+      Intrigue      one whose type is tagged Intrigue (the Intrigue realm trait starts them from its list)
+      Special       any other that something not a story realm's starts (happening_starters): the Visions of Ruin's ages
+                    (their quests' closing events; their own tags are empty, their type the Cosmic Weather one, as Age
+                    of Magic is a copy of Solar Winds), Blood Moon (the Blood Moon Ritual's effect), Warped Seasons and
+                    Toll of Seasons (their realm traits' triggers), the Giant Kings' artifact sets' (Thagnokar's Heir, The
+                    Last Legion, Return of the Kjörnoe, The Cosmic Conclave) and Rise from Ruin's Devouring Winds
+    None for a handcrafted region's (REGION_TYPE), and for one nothing starts (Toll of Seasons' manager: the realm
+    trait's copy is listed) or only a story realm (inplay's STORY_PACK: Archon Prophecy's Rings of Emnora, the Secrets of
+    the Archmages' checkpoints, which are tagged Cosmic Constellation, and its Leviathan)"""
+    from inplay import STORY_PACK
+    f = fields(game.node(rid))
+    own = tags(f.get('Tags'))
+    drawn = value(f.get('ManualOnly')) != 'true'
+    scope = 'Major' if MAJOR in own else 'Minor'
+    flavour = next((t[len(COSMIC):] for t in own if t.startswith(COSMIC)), None)
+    if drawn and flavour:
+        words = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', re.sub(r'^Cosmic|Happening$', '', flavour))
+        return scope, words
+    if drawn and any(t.startswith(OCEANIC) for t in own): return 'Oceanic', scope
+    kind = refs(f.get('EventTypeLink'))
+    if kind and kind[0][1] in game.raw and INTRIGUE in tags(fields(game.node(kind[0][1])).get('Tags')): return 'Intrigue', ''
+    crisis = refs(f.get('CrisisTypeLink'))
+    if crisis and crisis[0][1] in game.raw and msgid(fields(game.node(crisis[0][1])).get('Type Name')) == REGION_TYPE: return None, ''
+    starters = happening_starters(game).get(rid, ())
+    if not starters or all(STORY_PACK.search(game.pack[s]) for s in starters): return None, ''
+    return 'Special', ''
+
+
+def event_happening(game, T, icons, folder, ev, icon):
+    """a Special happening made of an event alone (EVENT_HAPPENINGS): the event's title, its header for the sub-header,
+    the lines its script shows for the description (prophecies.py's predictions, filled with the values it passes: the
+    Age of War's "earn Experience 50% faster"), and the icon given"""
+    from prophecies import EVENT_KEYS, predictions, title_of
+    if ev not in game.raw: return None
+    f = fields(game.node(ev))
+    name = T.T.get(title_of(game, ev) or '')
+    if not name: return None
+    header = msgid(fields(f.get('Text [Body Header]')).get('DEFAULT')) if f.get('Text [Body Header]') else None
+
+    def filled(mid, values=()):
+        keys = [k for k in re.findall(r'\{(\w+)\}', T.T[mid]) if k not in EVENT_KEYS]
+        s = T.fill(T.T[mid], {'{%s}' % k: str(v) for k, v in zip(keys, values)}, mid)
+        return alltexts.site_markup(s).replace('\0', '<eventColor>{').replace('\1', '}</eventColor>')
+    lines = [filled(mid, values) for mid, values in predictions(game.node(ev)) if mid in T.T]
+    link = [(game.name(icon), icon)] if icon in game.raw else []
+    return {'key': key_of(name), 'name': name, 'group': 'Special', 'category': '', 'dlc': dlc_of(game, ev),
+            'sub': filled(header) if header in T.T else '',
+            'description': '<bulletlist>' + ''.join('<bullet>%s</bullet>' % l for l in lines) + '</bulletlist>' if lines else '',
+            'duration': None, 'warning': None, 'image': None,
+            'icon': icons.write(link, folder, 'icon_' + key_of(name)) if link else None, 'events': [], 'units': []}
 
 
 def schedule(game, rid):
@@ -344,9 +403,15 @@ def happening_events(game, T, rid, rows, needed_by, unlocks, warn, follow=False)
     it adds let cities draft (Mating Season's Feed the Spawning Shoals: Nimu, Seamare...) and the spells they unlock
     (spell_unlocks)"""
     evs = story_events(game, rid, rows, follow)
+    # an event the labels don't know is labelled by its turn in the schedule (the Giant Kings' artifact sets' Invasion
+    # Start, The Cosmic Conclave's Main and Betrayal events: "After 3 Turns"); one at the start is the Beginning
+    turn_of = {i: value(r.get('Turn')) for r in rows for n, i in refs(r.get('Story Events'))}
     out, all_units = [], []
     for ev in evs:
         label = EVENT_LABEL.get(re.sub(r' Event$', '', game.name(ev).split(' - ')[-1].strip()))
+        if not label and ev in turn_of:
+            turn = int(turn_of[ev] or 0)
+            label = 'After %d Turn%s' % (turn, 's' if turn > 1 else '') if turn else 'Beginning'
         if not label:
             warn.append('%s: an event with no label' % game.name(ev))
             continue
@@ -435,10 +500,8 @@ def happenings(game, T, icons, pictures, site, warn):
         group, category = happening_group(game, rid)
         if not group: continue
         f = fields(game.node(rid))
-        # an Oceanic one's kind is in its tags: The Nevermoor's type, icon and crisis type are the Minor ones'
-        if group == 'Oceanic': category = 'Major' if 'HappeningScopeType.Happening.MajorHappening' in tags(f.get('Tags')) else 'Minor'
         name = text_of(T, rid, 'Name')
-        if name in got: continue    # Toll of Seasons: the manager and the realm trait's
+        if name in got: continue    # a copy of one listed
         name_id = msgid(f.get('Name')) or ''
         rows = schedule(game, rid)
         warning = next((int(value(r.get('Turn'))) for r in rows if value(r.get('Name')) == 'Triggering' and value(r.get('Turn'))), None)
@@ -474,6 +537,10 @@ def happenings(game, T, icons, pictures, site, warn):
         e['image'] = pictures.write(story_tags + tags(f.get('Tags')), folder, 'image_' + e['key'], UNLINKED_PICTURES.get(name)) or upstream
         if not e['image'] and group == 'Oceanic': warn.append('%s: no picture' % name)
         got[name] = e
+    for ev, icon in EVENT_HAPPENINGS.items():
+        e = event_happening(game, T, icons, folder, ev, icon)
+        if e: got[e['name']] = e
+        else: warn.append('%s: no happening of the event' % (game.name(ev) if ev in game.raw else ev))
     order = {g: i for i, g in enumerate(('Minor', 'Major', 'Intrigue', 'Special', 'Oceanic'))}
     return sorted(got.values(), key=lambda e: (order[e['group']], e['category'], key_of(e['name'])))
 
