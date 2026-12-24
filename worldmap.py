@@ -287,6 +287,25 @@ def happening_starters(game):
     return game.happening_starters
 
 
+def quest_openings(game):
+    """each quest's closing event to its opening one (a TQuestResource's Outro event and Intro event); once a game"""
+    if not hasattr(game, 'quest_openings'):
+        game.quest_openings = {}
+        for q in game.of_class('TQuestResource'):
+            f = fields(game.node(q))
+            outro, intro = refs(f.get('Outro event')), refs(f.get('Intro event'))
+            if outro and intro and intro[0][1] in game.raw: game.quest_openings.setdefault(outro[0][1], intro[0][1])
+    return game.quest_openings
+
+
+def opening_tags(game, events):
+    """the Story tags of the opening events of the quests these events close: a happening a quest's end starts shows no
+    picture of its own, the quest's opening shows one (the Visions of Ruin's ages: Desolations of Magic, of War and of
+    Death, whose intro events are Modularity_ArchonPropecy.VisionsOfRuin, the bottom half of DLC7_Prophecy_Event_1)"""
+    opened = quest_openings(game)
+    return [t for e in sorted(events) if e in opened for t in tags(fields(game.node(opened[e])).get('Story tags'))]
+
+
 def happening_tab(h):
     """a Happenings.json happening's tab on the Happenings page (CosmicHappenings.html, the Oceanic ones' too since 2026-12-24,
     the maintainer: one Happenings page): an Oceanic one's OceanicMinor or OceanicMajor, any other's its group"""
@@ -504,13 +523,41 @@ UNLINKED_PICTURES = {'Warped Seasons': ('INTERFACEASSETS_SECRETSOFTHEARCHMAGES',
 PICTURE = re.compile(rb'\[([A-Z0-9_]+)\]TX1.\d+.\x00\x00\x00([^\x00]+?\.png)', re.S)
 
 
+def scene_top(game, r):
+    """where the part of its texture a scene modifier set shows begins, from the top: its first texture switched on, and
+    the UV transform of that texture's slot (DiffuseTexture's UVTransform, DiffuseTextureB's UVTransformB, as its ID set
+    names them), whose second value is 0 for the top half of a 2048 texture holding two 2:1 pictures and 0.5 for the
+    bottom one (a city's backdrop at tiers 3-4 and 1-2; Visions of Promise's and Visions of Ruin's, DLC7_Prophecy_Event_1);
+    None when it has no transform (the Cosmic and Oceanic ones', a 1024 texture of one picture)"""
+    s = fields(fields(game.node(r)).get('Set'))
+    ids = refs(s.get('Modifier IDs'))
+    named = {}
+    if ids and ids[0][1] in game.raw:
+        listed = fields(game.node(ids[0][1])).get('ModifierIDList')
+        for x in (listed[1] if listed and listed[0] == 'l' else []):
+            p = fields(x).get('Property')
+            named[value(fields(x).get('ID'))] = value(p[1][1]) if p and p[0] == 'l' and len(p[1]) > 1 else None
+    slot, uv = None, {}
+    listed = s.get('ModifierList')
+    for m in (listed[1] if listed and listed[0] == 'l' else []):
+        f = fields(m)
+        if value(f.get('Enabled')) == 'false': continue
+        name = named.get(value(fields(f.get('ModifierIDLink')).get('ModifierIDID')))
+        data = fields(f.get('Property Data'))
+        if data.get('TextureResourceLink', ('',))[0] == 'r' and slot is None: slot = name
+        constant = value(data.get('ConstantA'))
+        if constant and name: uv[name] = struct.unpack('<4f', bytes.fromhex(constant[2:]))
+    transform = {'DiffuseTexture': 'UVTransform', 'DiffuseTextureB': 'UVTransformB'}.get(slot)
+    return uv[transform][1] if transform in uv else None
+
+
 class Pictures:
     """the picture an event shows, by its Story tags: a scene modifier set (TGCMModifierSet, Events_Scenes.rpk) whose
     Tag Filter names the tag sets the event's background to a texture of an interface library (Mating Season's events,
     OH_NimuMatingSeason: Happening_Oceanic_MatingSeason_[DIFF_DXT1].png in INTERFACEASSETS_SILVERSEAS). Written as a PNG
-    half the texture's size (512px of 1024: the cards show 240px), once: one already on the site is kept. A texture
-    holding a wide picture and empty rows (Cataclysm_FracturingWinds2, 2048 square, its picture the top half) is cut to
-    the picture, then its middle square, as the cards' pictures are square"""
+    half the texture's size (512px of 1024: the cards show 240px), once: one already on the site is kept. A 2048 texture
+    holds two 2:1 pictures, one above the other, and the set shows one (scene_top); a picture with empty rows
+    (Cataclysm_FracturingWinds2's top half) is cut to what is drawn, then to a square (square), as the cards' are"""
     def __init__(self, game):
         self.libs = {tmlicons.library_name(p): p for p in clbicons.libraries(game.cfg['game'])}
         self.of_tag = {}
@@ -518,13 +565,13 @@ class Pictures:
             m = PICTURE.search(game.raw[r])
             if not m: continue
             for t in re.findall(r"Contains '([^']+)'", str(game.node(r))):
-                self.of_tag.setdefault(t, (m.group(1).decode(), m.group(2).decode()))
+                self.of_tag.setdefault(t, (m.group(1).decode(), m.group(2).decode(), scene_top(game, r)))
 
     def write(self, story_tags, folder, key, unlinked=None):
         """the picture of the first tag that has one, else unlinked: (library, file) the game has but links nowhere"""
         out = os.path.join(folder, key + '.png')
         if os.path.exists(out): return key + '.png'
-        lib_name, filename = next((self.of_tag[t] for t in story_tags if t in self.of_tag), unlinked or (None, None))
+        lib_name, filename, top = next((self.of_tag[t] for t in story_tags if t in self.of_tag), (unlinked or (None, None)) + (None,))
         if lib_name not in self.libs: return None
         lib = clbicons.Library(self.libs[lib_name])
         tex = lib.texture_from(filename)
@@ -533,13 +580,18 @@ class Pictures:
         if tex['format'] == bc7.BC1: rgba = bc7.decode_bc1(data, w, h)
         elif tex['format'] == clbicons.RGBA: rgba = data[:w * h * 4]
         else: return None
+        if top is not None and w == h:
+            y = int(top * h)
+            rgba, h = rgba[y * w * 4:(y + h // 2) * w * 4], h // 2
         w, h, rgba = square(w, h, rgba)
         clbicons.write_png(out, w // 2, h // 2, half(w, h, rgba))
         return key + '.png'
 
 
 def square(w, h, rgba):
-    """the picture of a texture: without its black rows at the top and bottom, and its middle square if wider"""
+    """the picture of a texture: without its black rows at the top and bottom, and if wider, the square holding most of
+    its light, the columns' brightness above the picture's median (an event's backdrop keeps one side dark for its text:
+    the Visions of Ruin's star is on the right; The Devouring Winds' clouds are right of the middle)"""
     row = w * 4
     drawn = [y for y in range(h) if max(max(rgba[y * row + c:(y + 1) * row:4]) for c in range(3)) > 4]
     if not drawn: return w, h, rgba
@@ -547,6 +599,13 @@ def square(w, h, rgba):
     side = min(w, bottom - top)
     left = (w - side) // 2
     if (top, bottom, side) == (0, h, w): return w, h, rgba
+    if side < w:
+        step = 4
+        lum = [[sum(rgba[y * row + x * 4:y * row + x * 4 + 3]) for y in range(top, top + side, step)] for x in range(0, w, step)]
+        median = sorted(l for c in lum for l in c)[len(lum) * len(lum[0]) // 2]
+        light = [sum(max(0, l - median) for l in c) for c in lum]
+        across, mid = side // step, (w - side) // step // 2
+        left = step * max(range(len(light) - across + 1), key=lambda a: (sum(light[a:a + across]), -abs(a - mid)))
     rows = [rgba[y * row + left * 4:y * row + (left + side) * 4] for y in range(top, top + side)]
     return side, side, b''.join(rows)
 
@@ -609,19 +668,22 @@ def happenings(game, T, icons, pictures, site, warn):
         # its events, each with its choices; an intrigue's are its opening event (above) and one random war event over and over
         if group != 'Intrigue':
             e['events'], e['units'] = happening_events(game, T, rid, rows, needed_by, unlocks, warn, follow=group == 'Oceanic')
-        # its picture: the one its events show (or its intro's, INTRO_EVENTS, or one the game has unlinked), else upstream's
-        # (Toll of Seasons); the intrigues', the Visions of Ruin's ages' and the Giant Kings' finishers' have none in the
-        # game: their events' scenes (Scene: Intrigue Happening, Scene: Generic ClimeCity Scene) are built in play, a
-        # figure before a backdrop of the realm's climate
+        # its picture: the one its events show (or its intro's, INTRO_EVENTS, or the opening of the quest whose end starts
+        # it, opening_tags, or one the game has unlinked), else upstream's (Toll of Seasons); the intrigues' and the Giant
+        # Kings' finishers' have none in the game: their events' scenes (Scene: Intrigue Happening, Scene: Generic
+        # ClimeCity Scene) are built in play, a figure before a backdrop of the place, by its culture and climate
         story_tags = [t for r in rows for n, i in refs(r.get('Story Events')) if i in game.raw for t in tags(fields(game.node(i)).get('Story tags'))]
         if INTRO_EVENTS.get(rid) in game.raw: story_tags += tags(fields(game.node(INTRO_EVENTS[rid])).get('Story tags'))
+        story_tags += opening_tags(game, happening_starters(game).get(rid, ()))
         upstream = e['image'] if e['image'] and os.path.exists(os.path.join(folder, e['image'])) else None
         e['image'] = pictures.write(story_tags + tags(f.get('Tags')), folder, 'image_' + e['key'], UNLINKED_PICTURES.get(name)) or upstream
         if not e['image'] and group == 'Oceanic': warn.append('%s: no picture' % name)
         got[name] = e
     for ev, icon in EVENT_HAPPENINGS.items():
         e = event_happening(game, T, icons, folder, ev, icon)
-        if e: got[e['name']] = e
+        if e:
+            e['image'] = pictures.write(opening_tags(game, [ev]), folder, 'image_' + e['key'])
+            got[e['name']] = e
         else: warn.append('%s: no happening of the event' % (game.name(ev) if ev in game.raw else ev))
     order = {g: i for i, g in enumerate(('Minor', 'Major', 'Intrigue', 'RealmTrait', 'Special', 'Oceanic'))}
     return sorted(got.values(), key=lambda e: (order[e['group']], e['category'], key_of(e['name'])))
