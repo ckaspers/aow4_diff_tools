@@ -18,8 +18,9 @@ CosmicHappenings.json), whose text ids are the game's, else the game's own (a ha
                   happening is its tab on the site, "Intrigue")
     landmarks     key, name, dlc, lore, adjacent, city (the texts for adjacent provinces and for a city with enough of
                   them), enchantments {name, description, icon}, units (ids in Units.json), picture, icon
-    happenings    key, name, group (Minor, Major, Intrigue, Special, Oceanic: happening_group), category (a Cosmic one's
-                  flavour, "Weather"; an Oceanic one's Minor or Major), dlc,
+    happenings    key, name, group (Minor, Major, Intrigue, RealmTrait, Special, Oceanic: happening_group), category (a
+                  Cosmic one's flavour, "Weather"; an Oceanic one's Minor or Major; a RealmTrait one's realm trait,
+                  "Legends of Myrrida"), dlc,
                   sub, description, duration (turns, None when play decides), warning (turns of foreshadowing), image, icon,
                   story {text, options}; its events [{label, text, options [{text, costs, rewards, units, spells}]}]
                   and units (all its options let cities draft). An option's spells are the ids (Spells.json's, else the
@@ -27,7 +28,7 @@ CosmicHappenings.json), whose text ids are the game's, else the game's own (a ha
                   Arctic Blizzards, Light of the Depths' Glittering Waters); a variable the event's script names is
                   in its texts as the game fills it (Rays of Winter's EventEnchantment, "Arctic Blizzards")
 """
-import argparse, datetime, json, os, re, struct, sys
+import argparse, collections, datetime, json, os, re, struct, sys
 
 import aow4diff, alltexts, bc7, clbicons, modelpic, script, tmlicons, tooltips
 from ancientwonders import Effects, GameIcons, Story, WORDS, bare, text_of as aw_text, tree, unit_pools
@@ -286,6 +287,53 @@ def happening_starters(game):
     return game.happening_starters
 
 
+def realm_trait_packs(game):
+    """the pack each realm trait a player can pick turns on (its field_3, a file name), to the trait: a bundle's part to
+    the bundle (Legends of Myrrida's three sets, each its regions' pack); not a deprecated trait's, whose packs a world
+    setting turns on now (the Fey Invasion's, Toll of Seasons; the intrigues'), nor a story realm's; once a game"""
+    if not hasattr(game, 'realm_trait_packs'):
+        from inplay import STORY_PACK
+        traits = set(game.of_class('TPlayerEmpireWorldTraitR'))
+        bundle = {i: r for r in traits for n, i in alltexts.all_refs(fields(game.node(r)).get('field_5')) if i in traits}
+        game.realm_trait_packs = {}
+        for rid in sorted(traits):
+            f = fields(game.node(rid))
+            pack = value(f.get('field_3'))
+            if not pack or value(f.get('Is Deprecated')) == 'true' or STORY_PACK.search(game.pack[rid]): continue
+            game.realm_trait_packs.setdefault(pack.lower(), bundle.get(rid, rid))
+    return game.realm_trait_packs
+
+
+def ids_in(raw, ids):
+    """which of the ids raw data holds, as a script's links aren't decoded (an id is written low half first)"""
+    by_high = collections.defaultdict(dict)
+    for i in ids: by_high[struct.pack('<I', int(i[:8], 16))][struct.pack('<I', int(i[8:], 16))] = i
+    found = set()
+    for high, lows in by_high.items():
+        at = raw.find(high, 4)
+        while at != -1:
+            if raw[at - 4:at] in lows: found.add(lows[raw[at - 4:at]])
+            at = raw.find(high, at + 1)
+    return found
+
+
+def realm_trait_of(game, starters):
+    """the realm trait a happening comes with: the one turning on the pack of what starts it (Warped Seasons', Echoes of
+    The Fracturing's Devouring Winds), else the pack of what gives a player property that names: the Giant Kings'
+    finishers, filed with no trait and started when a player completes an artifact set, whose bonus is in its realm
+    trait's pack (Thagnokar's Heir, Return of the Kjörnoe, The Last Legion: Legends of Myrrida's sets; The Cosmic Conclave:
+    Crystal Dwelling's Crystalline Knowledge, Eternal)"""
+    from spells import holders    # spells.py imports this module
+    packs = realm_trait_packs(game)
+    pack = lambda r: os.path.basename(game.pack[r]).lower()
+    trait = next((packs[pack(s)] for s in sorted(starters) if pack(s) in packs), None)
+    if trait: return trait
+    if not hasattr(game, 'side_properties'): game.side_properties = set(game.of_class('TSideProperty'))
+    named = set().union(*(ids_in(game.raw[s], game.side_properties) for s in starters)) if starters else set()
+    givers = holders(game, named) if named else {}
+    return next((packs[pack(g)] for p in sorted(named) for g in sorted(givers.get(p, ())) if pack(g) in packs), None)
+
+
 def happening_group(game, rid):
     """(group, category) of a TScriptedWorldCrisisResource as Happenings.json has it, by the game's happening tags (2026-12-24,
     in place of rules by its name and its type's):
@@ -293,12 +341,15 @@ def happening_group(game, rid):
                     and its category its flavour's words: CosmicWeatherHappening "Weather", ChainEnderHappening "Chain Ender"
       Oceanic       one it can pick tagged Oceanic itself, its category its scope: The Nevermoor's type, icon and crisis
                     type are the Minor ones', its tags Major
-      Intrigue      one whose type is tagged Intrigue (the Intrigue realm trait starts them from its list)
+      Intrigue      one whose type is tagged Intrigue (the Intrigue Happenings world setting starts them from its list)
+      RealmTrait    one a realm trait starts (realm_trait_of), its category the trait's id, which happenings() names
+                    (the maintainer, 2026-12-24: "perhaps we should make a separate tab for Realm Traits"): Warped
+                    Seasons, The Devouring Winds, and the Giant Kings' artifact sets' Thagnokar's Heir, The Last Legion,
+                    Return of the Kjörnoe and The Cosmic Conclave
       Special       any other that something not a story realm's starts (happening_starters): the Visions of Ruin's ages
                     (their quests' closing events; their own tags are empty, their type the Cosmic Weather one, as Age
-                    of Magic is a copy of Solar Winds), Blood Moon (the Blood Moon Ritual's effect), Warped Seasons and
-                    Toll of Seasons (their realm traits' triggers), the Giant Kings' artifact sets' (Thagnokar's Heir, The
-                    Last Legion, Return of the Kjörnoe, The Cosmic Conclave) and Rise from Ruin's Devouring Winds
+                    of Magic is a copy of Solar Winds), Blood Moon (the Blood Moon Ritual's effect), Toll of Seasons (the
+                    world setting of its name; its realm trait, the Fey Invasion, is deprecated)
     None for a handcrafted region's (REGION_TYPE), and for one nothing starts (Toll of Seasons' manager: the realm
     trait's copy is listed) or only a story realm (inplay's STORY_PACK: Archon Prophecy's Rings of Emnora, the Secrets of
     the Archmages' checkpoints, which are tagged Cosmic Constellation, and its Leviathan)"""
@@ -316,9 +367,10 @@ def happening_group(game, rid):
     if kind and kind[0][1] in game.raw and INTRIGUE in tags(fields(game.node(kind[0][1])).get('Tags')): return 'Intrigue', ''
     crisis = refs(f.get('CrisisTypeLink'))
     if crisis and crisis[0][1] in game.raw and msgid(fields(game.node(crisis[0][1])).get('Type Name')) == REGION_TYPE: return None, ''
-    starters = happening_starters(game).get(rid, ())
-    if not starters or all(STORY_PACK.search(game.pack[s]) for s in starters): return None, ''
-    return 'Special', ''
+    starters = [s for s in happening_starters(game).get(rid, ()) if not STORY_PACK.search(game.pack[s])]
+    if not starters: return None, ''
+    trait = realm_trait_of(game, starters)
+    return ('RealmTrait', trait) if trait else ('Special', '')
 
 
 def event_happening(game, T, icons, folder, ev, icon):
@@ -499,6 +551,7 @@ def happenings(game, T, icons, pictures, site, warn):
     for rid in game.of_class('TScriptedWorldCrisisResource'):
         group, category = happening_group(game, rid)
         if not group: continue
+        if group == 'RealmTrait': category = T.T.get(msgid(fields(game.node(category)).get('field_0')), '')
         f = fields(game.node(rid))
         name = text_of(T, rid, 'Name')
         if name in got: continue    # a copy of one listed
@@ -541,7 +594,7 @@ def happenings(game, T, icons, pictures, site, warn):
         e = event_happening(game, T, icons, folder, ev, icon)
         if e: got[e['name']] = e
         else: warn.append('%s: no happening of the event' % (game.name(ev) if ev in game.raw else ev))
-    order = {g: i for i, g in enumerate(('Minor', 'Major', 'Intrigue', 'Special', 'Oceanic'))}
+    order = {g: i for i, g in enumerate(('Minor', 'Major', 'Intrigue', 'RealmTrait', 'Special', 'Oceanic'))}
     return sorted(got.values(), key=lambda e: (order[e['group']], e['category'], key_of(e['name'])))
 
 

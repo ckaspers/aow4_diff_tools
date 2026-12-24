@@ -401,7 +401,7 @@ class Sources:
         (the maintainer, 2026-12-21: Evolved switches the Rooms of Recall off, so Recall Ruler is vanilla's only)"""
         for n, p in props:
             held = [u for u in self.users.get(p, ()) if u != own]
-            if held and all(self.switched_off(u) for u in held): return [self.named(u) for u in held]
+            if held and all(self.switched_off(u) for u in held): return sorted(self.named(u) for u in held)    # the same each run
         return []
 
     def given_by_none(self, props, own):
