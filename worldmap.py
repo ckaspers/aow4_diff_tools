@@ -519,6 +519,23 @@ def happening_events(game, T, rid, rows, needed_by, unlocks, warn, follow=False)
 # their realm trait, both started when a game begins (the maintainer, 2026-12-24: add the intro picture)
 INTRO_EVENTS = {'0000049300001197': '000004C800000364'}    # Fracturing Winds - Scripted World Crisis: ... - Event - Crisis Intro
 UNLINKED_PICTURES = {'Warped Seasons': ('INTERFACEASSETS_SECRETSOFTHEARCHMAGES', 'Happening_WarpedSeasons_[DIFF_DXT1].png')}
+# a stand-in picture, by theme, for a happening the game shows none for: its events' scenes are built in play, a figure
+# before the backdrop of the place, and no picture is tied to it (the maintainer, 2026-12-24: "Let's add all 4. We can
+# use 2d, 3a and 4b", "Can we also find pictures for the Intrigue Events?"): (library, file, top, as scene_top: the half
+# of a 2048 texture of two pictures, else None). The Giant Kings' finishers from their own DLC's event art; the
+# intrigues (Ways of War, which has no event art of its own) a picture of the one who takes the throne, or of the plot
+STAND_IN_PICTURES = {
+    'The Cosmic Conclave': ('INTERFACEASSETS_GIANTKINGS', 'DLC06_Dwelling_[DIFF_DXT1].png', 0.0),     # the Crystal Dwelling's event backdrop
+    "Thagnokar's Heir": ('INTERFACEASSETS_GIANTKINGS', 'DLC06_WonderGiantsThrone_[DIFF_DXT1].png', 0.5),     # the Giant's Throne, explored
+    'The Last Legion': ('INTERFACEASSETS_GIANTKINGS', 'DLC06_Events_Materium_Endailon_[DIFF_DXT1].png', 0.0),    # the underground backdrop
+    'Return of the Kjörnoe': ('INTERFACEASSETS_GIANTKINGS', 'DLC06_WonderPrison_[DIFF_DXT1].png', 0.5),     # the Lava Prison, explored
+    'Dawn of Calamity': ('LOADINGSCREENS', 'LoadingScreen_War.png', None),     # a fire dragon over an army
+    'Day of Judgment': ('INTERFACEASSETS_ARCHONPROPHECY', 'DLC7_Realm2_DeBriefing_2_[DIFF_DXT1].png', None),     # a radiant figure of Order
+    'Fiendish Takeover': ('INTERFACEASSETS_SECRETSOFTHEARCHMAGES', 'DLC10_Obbadoth_DeBriefing_01[DIFF_DXT1].png', None),     # a Balor
+    'Game of Death': ('FRONTEND_SCENE', 'Realm_Dead_[DIFF_DXT1].png', None),     # a graveyard
+    'Honor and Intrigue': ('FRONTEND_SCENE', 'Act2Debriefing_2_[DIFF_DXT1].png', None),     # a council at its table
+    'Voice of the People': ('FRONTEND_SCENE', 'Act6Briefing_1_[DIFF_DXT1].png', None),     # a crowd under red banners
+}
 # a scene modifier's texture: [INTERFACEASSETS_SILVERSEAS]TX1\5, then the length and name of the file it was made from
 PICTURE = re.compile(rb'\[([A-Z0-9_]+)\]TX1.\d+.\x00\x00\x00([^\x00]+?\.png)', re.S)
 
@@ -568,10 +585,12 @@ class Pictures:
                 self.of_tag.setdefault(t, (m.group(1).decode(), m.group(2).decode(), scene_top(game, r)))
 
     def write(self, story_tags, folder, key, unlinked=None):
-        """the picture of the first tag that has one, else unlinked: (library, file) the game has but links nowhere"""
+        """the picture of the first tag that has one, else unlinked: (library, file) the game has but links nowhere, or
+        (library, file, top) a stand-in. A picture over 1024px (a loading screen, 3840x2160) is halved again"""
         out = os.path.join(folder, key + '.png')
         if os.path.exists(out): return key + '.png'
-        lib_name, filename, top = next((self.of_tag[t] for t in story_tags if t in self.of_tag), (unlinked or (None, None)) + (None,))
+        unlinked = tuple(unlinked or (None, None))
+        lib_name, filename, top = next((self.of_tag[t] for t in story_tags if t in self.of_tag), (unlinked + (None,))[:3])
         if lib_name not in self.libs: return None
         lib = clbicons.Library(self.libs[lib_name])
         tex = lib.texture_from(filename)
@@ -584,7 +603,9 @@ class Pictures:
             y = int(top * h)
             rgba, h = rgba[y * w * 4:(y + h // 2) * w * 4], h // 2
         w, h, rgba = square(w, h, rgba)
-        clbicons.write_png(out, w // 2, h // 2, half(w, h, rgba))
+        while w >= 1024:
+            rgba, w, h = half(w, h, rgba), w // 2, h // 2
+        clbicons.write_png(out, w, h, rgba)
         return key + '.png'
 
 
@@ -671,12 +692,13 @@ def happenings(game, T, icons, pictures, site, warn):
         # its picture: the one its events show (or its intro's, INTRO_EVENTS, or the opening of the quest whose end starts
         # it, opening_tags, or one the game has unlinked), else upstream's (Toll of Seasons); the intrigues' and the Giant
         # Kings' finishers' have none in the game: their events' scenes (Scene: Intrigue Happening, Scene: Generic
-        # ClimeCity Scene) are built in play, a figure before a backdrop of the place, by its culture and climate
+        # ClimeCity Scene) are built in play, a figure before a backdrop of the place, by its culture and climate, so they
+        # show a stand-in (STAND_IN_PICTURES)
         story_tags = [t for r in rows for n, i in refs(r.get('Story Events')) if i in game.raw for t in tags(fields(game.node(i)).get('Story tags'))]
         if INTRO_EVENTS.get(rid) in game.raw: story_tags += tags(fields(game.node(INTRO_EVENTS[rid])).get('Story tags'))
         story_tags += opening_tags(game, happening_starters(game).get(rid, ()))
         upstream = e['image'] if e['image'] and os.path.exists(os.path.join(folder, e['image'])) else None
-        e['image'] = pictures.write(story_tags + tags(f.get('Tags')), folder, 'image_' + e['key'], UNLINKED_PICTURES.get(name)) or upstream
+        e['image'] = pictures.write(story_tags + tags(f.get('Tags')), folder, 'image_' + e['key'], UNLINKED_PICTURES.get(name) or STAND_IN_PICTURES.get(name)) or upstream
         if not e['image'] and group == 'Oceanic': warn.append('%s: no picture' % name)
         got[name] = e
     for ev, icon in EVENT_HAPPENINGS.items():
@@ -685,6 +707,8 @@ def happenings(game, T, icons, pictures, site, warn):
             e['image'] = pictures.write(opening_tags(game, [ev]), folder, 'image_' + e['key'])
             got[e['name']] = e
         else: warn.append('%s: no happening of the event' % (game.name(ev) if ev in game.raw else ev))
+    for name in STAND_IN_PICTURES:
+        if not got.get(name, {}).get('image'): warn.append('%s: no stand-in picture (gone from the game, or its file?)' % name)
     order = {g: i for i, g in enumerate(('Minor', 'Major', 'Intrigue', 'RealmTrait', 'Special', 'Oceanic'))}
     return sorted(got.values(), key=lambda e: (order[e['group']], e['category'], key_of(e['name'])))
 
