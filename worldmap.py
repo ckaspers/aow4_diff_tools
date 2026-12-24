@@ -523,7 +523,7 @@ UNLINKED_PICTURES = {'Warped Seasons': ('INTERFACEASSETS_SECRETSOFTHEARCHMAGES',
 # before the backdrop of the place, and the only picture its tags name is a plain one in an affinity's colour (Modifier
 # Set: Chaos, a nebula with nothing in it, which PICTURE doesn't read) or none (the maintainer, 2026-12-24: "Let's add
 # all 4. We can use 2d, 3a and 4b", "Can we also find pictures for the Intrigue Events?"): (library, file, top, as
-# scene_top: the half of a 2048 texture of two pictures, else None). The Giant Kings' finishers from their own DLC's
+# scene_picture: the half of a 2048 texture of two pictures, else None). The Giant Kings' finishers from their own DLC's
 # event art; the intrigues (Ways of War, which has no event art of its own) a picture of the one who takes the throne,
 # or of the plot
 STAND_IN_PICTURES = {
@@ -538,18 +538,30 @@ STAND_IN_PICTURES = {
     'Honor and Intrigue': ('FRONTEND_SCENE', 'Act2Debriefing_2_[DIFF_DXT1].png', None),     # a council at its table
     'Voice of the People': ('FRONTEND_SCENE', 'Act6Briefing_1_[DIFF_DXT1].png', None),     # a crowd under red banners
 }
+# a picture chosen over the one the game shows, by happening name: the Story tag whose scene modifier set's picture it
+# shows instead, from any library (scene_picture). The three Ages share the Visions of Ruin's (their quests' openings
+# all carry Modularity_ArchonPropecy.VisionsOfRuin), so each shows the Endailon backdrop of its quest's affinity, as the
+# quest's icon names it (Desolations of Magic: Empire Arcana Affinity; of War: Chaos; of Death: Shadow) (the
+# maintainer, 2026-12-25: "Use the Endailon backdrops for all three Ages.")
+CHOSEN_PICTURES = {
+    'Age of Magic': 'Modularity.EndailonAstral',     # Modifier Set: Endailon (Astral), a blue swirl
+    'Age of War': 'Modularity.EndailonChaos',     # Endailon (Chaos), a red cloud
+    'Age of Death': 'Modularity.EndailonShadow',     # Endailon (Shadow), a purple swirl
+}
 # a scene modifier's texture: [INTERFACEASSETS_SILVERSEAS]TX1\5, then the length and name of the file it was made from;
 # the other libraries' links are [EVENTPANEL_RESOURCES]TX\5, which this leaves out: their tag sets are the plain affinity
 # backdrops (Magic_Event_*), and a set's first link is often a disabled default slot's, not the picture it shows
 PICTURE = re.compile(rb'\[([A-Z0-9_]+)\]TX1.\d+.\x00\x00\x00([^\x00]+?\.png)', re.S)
 
 
-def scene_top(game, r):
-    """where the part of its texture a scene modifier set shows begins, from the top: its first texture switched on, and
-    the UV transform of that texture's slot (DiffuseTexture's UVTransform, DiffuseTextureB's UVTransformB, as its ID set
-    names them), whose second value is 0 for the top half of a 2048 texture holding two 2:1 pictures and 0.5 for the
-    bottom one (a city's backdrop at tiers 3-4 and 1-2; Visions of Promise's and Visions of Ruin's, DLC7_Prophecy_Event_1);
-    None when it has no transform (the Cosmic and Oceanic ones', a 1024 texture of one picture)"""
+def scene_picture(game, r):
+    """the picture a scene modifier set shows, (library, file, top), or None: its first texture switched on (a set's
+    first is often a default slot switched off, Campaign_Events_Order), and where the part of it shown begins, from the
+    top: the UV transform of that texture's slot (DiffuseTexture's UVTransform, DiffuseTextureB's UVTransformB, as its
+    ID set names them), whose second value is 0 for the top half of a 2048 texture holding two 2:1 pictures and 0.5 for
+    the bottom one (a city's backdrop at tiers 3-4 and 1-2; Visions of Promise's and Visions of Ruin's,
+    DLC7_Prophecy_Event_1); top is None when it has no transform (the Cosmic and Oceanic ones', a 1024 texture of one
+    picture)"""
     s = fields(fields(game.node(r)).get('Set'))
     ids = refs(s.get('Modifier IDs'))
     named = {}
@@ -558,18 +570,22 @@ def scene_top(game, r):
         for x in (listed[1] if listed and listed[0] == 'l' else []):
             p = fields(x).get('Property')
             named[value(fields(x).get('ID'))] = value(p[1][1]) if p and p[0] == 'l' and len(p[1]) > 1 else None
-    slot, uv = None, {}
+    slot, shown, uv = None, None, {}
     listed = s.get('ModifierList')
     for m in (listed[1] if listed and listed[0] == 'l' else []):
         f = fields(m)
         if value(f.get('Enabled')) == 'false': continue
         name = named.get(value(fields(f.get('ModifierIDLink')).get('ModifierIDID')))
         data = fields(f.get('Property Data'))
-        if data.get('TextureResourceLink', ('',))[0] == 'r' and slot is None: slot = name
+        link = data.get('TextureResourceLink')
+        if link and link[0] == 'r' and slot is None:
+            # ('r', 'Events_Endailon_ChaosShadow_[DIFF_DXT1].png', '[EVENTPANEL_RESOURCES]TX\\3')
+            lib = re.match(r'\[([A-Z0-9_]+)\]', link[2] if len(link) > 2 and link[2] else '')
+            slot, shown = name, (lib.group(1) if lib else None, link[1])
         constant = value(data.get('ConstantA'))
         if constant and name: uv[name] = struct.unpack('<4f', bytes.fromhex(constant[2:]))
     transform = {'DiffuseTexture': 'UVTransform', 'DiffuseTextureB': 'UVTransformB'}.get(slot)
-    return uv[transform][1] if transform in uv else None
+    return shown + (uv[transform][1] if transform in uv else None,) if shown else None
 
 
 class Pictures:
@@ -577,24 +593,28 @@ class Pictures:
     Tag Filter names the tag sets the event's background to a texture of an interface library (Mating Season's events,
     OH_NimuMatingSeason: Happening_Oceanic_MatingSeason_[DIFF_DXT1].png in INTERFACEASSETS_SILVERSEAS). Written as a PNG
     half the texture's size (512px of 1024: the cards show 240px), once: one already on the site is kept. A 2048 texture
-    holds two 2:1 pictures, one above the other, and the set shows one (scene_top); a picture with empty rows
+    holds two 2:1 pictures, one above the other, and the set shows one (scene_picture); a picture with empty rows
     (Cataclysm_FracturingWinds2's top half) is cut to what is drawn, then to a square (square), as the cards' are"""
     def __init__(self, game):
         self.libs = {tmlicons.library_name(p): p for p in clbicons.libraries(game.cfg['game'])}
-        self.of_tag = {}
+        # of_tag: an interface library's picture, PICTURE's; of_any_tag: any library's, the one the set shows
+        # (scene_picture), for CHOSEN_PICTURES
+        self.of_tag, self.of_any_tag = {}, {}
         for r in game.of_class('TGCMModifierSet'):
             m = PICTURE.search(game.raw[r])
-            if not m: continue
+            shown = scene_picture(game, r)
             for t in re.findall(r"Contains '([^']+)'", str(game.node(r))):
-                self.of_tag.setdefault(t, (m.group(1).decode(), m.group(2).decode(), scene_top(game, r)))
+                if m: self.of_tag.setdefault(t, (m.group(1).decode(), m.group(2).decode(), shown[2] if shown else None))
+                if shown and shown[0]: self.of_any_tag.setdefault(t, shown)
 
-    def write(self, story_tags, folder, key, unlinked=None):
-        """the picture of the first tag that has one, else unlinked: (library, file) the game has but links nowhere, or
-        (library, file, top) a stand-in. A picture over 1024px (a loading screen, 3840x2160) is halved again"""
+    def write(self, story_tags, folder, key, unlinked=None, chosen=None):
+        """the picture of chosen, a tag whose set's picture shows instead (CHOSEN_PICTURES), else of the first tag
+        that has one, else unlinked: (library, file) the game has but links nowhere, or (library, file, top) a stand-in.
+        A picture over 1024px (a loading screen, 3840x2160) is halved again"""
         out = os.path.join(folder, key + '.png')
         if os.path.exists(out): return key + '.png'
         unlinked = tuple(unlinked or (None, None))
-        lib_name, filename, top = next((self.of_tag[t] for t in story_tags if t in self.of_tag), (unlinked + (None,))[:3])
+        lib_name, filename, top = self.of_any_tag.get(chosen) or next((self.of_tag[t] for t in story_tags if t in self.of_tag), (unlinked + (None,))[:3])
         if lib_name not in self.libs: return None
         lib = clbicons.Library(self.libs[lib_name])
         tex = lib.texture_from(filename)
@@ -702,17 +722,21 @@ def happenings(game, T, icons, pictures, site, warn):
         if INTRO_EVENTS.get(rid) in game.raw: story_tags += tags(fields(game.node(INTRO_EVENTS[rid])).get('Story tags'))
         story_tags += opening_tags(game, happening_starters(game).get(rid, ()))
         upstream = e['image'] if e['image'] and os.path.exists(os.path.join(folder, e['image'])) else None
-        e['image'] = pictures.write(story_tags + tags(f.get('Tags')), folder, 'image_' + e['key'], UNLINKED_PICTURES.get(name) or STAND_IN_PICTURES.get(name)) or upstream
+        e['image'] = pictures.write(story_tags + tags(f.get('Tags')), folder, 'image_' + e['key'], UNLINKED_PICTURES.get(name) or STAND_IN_PICTURES.get(name),
+                                    CHOSEN_PICTURES.get(name)) or upstream
         if not e['image'] and group == 'Oceanic': warn.append('%s: no picture' % name)
         got[name] = e
     for ev, icon in EVENT_HAPPENINGS.items():
         e = event_happening(game, T, icons, folder, ev, icon)
         if e:
-            e['image'] = pictures.write(opening_tags(game, [ev]), folder, 'image_' + e['key'])
+            e['image'] = pictures.write(opening_tags(game, [ev]), folder, 'image_' + e['key'], chosen=CHOSEN_PICTURES.get(e['name']))
             got[e['name']] = e
         else: warn.append('%s: no happening of the event' % (game.name(ev) if ev in game.raw else ev))
     for name in STAND_IN_PICTURES:
         if not got.get(name, {}).get('image'): warn.append('%s: no stand-in picture (gone from the game, or its file?)' % name)
+    for name, tag in CHOSEN_PICTURES.items():
+        if name not in got: warn.append('%s: no happening of that name, for its chosen picture' % name)
+        if tag not in pictures.of_any_tag: warn.append('%s: no scene modifier set shows a picture for %s' % (name, tag))
     order = {g: i for i, g in enumerate(('Minor', 'Major', 'Intrigue', 'RealmTrait', 'Special', 'Oceanic'))}
     return sorted(got.values(), key=lambda e: (order[e['group']], e['category'], key_of(e['name'])))
 
