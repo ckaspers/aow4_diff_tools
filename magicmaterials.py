@@ -10,8 +10,8 @@ Every text is the live game's or the mod's own, filled in with the values of the
 written as all.json's are (alltexts.Texts): a concept link in the concept's own words ("Every [turn/] Turn"), a
 counted one agreeing with its number ("1 Turn", "2 Turns").
 
-    sets        key (DataStoreTag), category, name, description: texts; required: how many materials;
-                unique: whether they must differ; materials: their keys
+    sets        in the game files' order (by id); key (DataStoreTag), category, name, description: texts;
+                required: how many materials; unique: whether they must differ; materials: their keys
     materials   key -> name, description (global effect), lore, income [[resource, value]] (local),
                 combat {name, description, key (its text id's last part), icon (file name in
                 Icons/CombatEnchantments/)}, dlc (as the site's dlcMap names it)
@@ -76,8 +76,12 @@ def build(game, T, site):
         materials[key] = m
         tags_of[key] = set(tags(f.get('Tags')))
 
+    # the sets in the game files' order, by id (a library's id, then a number counted up within it): the base
+    # game's Imperial Essence, Cosmicflux Elixir and Rings of Binding in the order Nodes_Strategic.rpk holds them,
+    # then Eldritch Realms' Void Ink. The game's data gives them no order of their own (its Magic Materials
+    # screen orders and colours them in code; the maintainer, 2026-12-24: "use the files' order")
     sets = []
-    for rid in game.of_class('TTokenSetBonus'):
+    for rid in sorted(game.of_class('TTokenSetBonus')):
         f = fields(game.node(rid))
         need = set(tags(f.get('Required Token Tags')))
         members = sorted(k for k, t in tags_of.items() if t & need)
