@@ -6,13 +6,16 @@ the live game with a mod on top if one is given.
 Writes Data/GEN/AbilitiesInPlay.json:
 
     left_out  [{slug, name, kind (Active, Status), why}]: what the Abilities pages leave out, and what it comes down to
-    given_by  {slug: [{kind, id}]}: of the active abilities in play, what the site has that gives them (kind: Spell, Hero
-              Skill, Hero Item, Infusion, Unit, Medal, Siege Project, Tome, Structure; id: the site's), for their cards to
-              name: the Forbidden Tome signature skill that names Fire Hex, the unit enchantment Tuning Kits for
-              Overcharge, the Peacebringer that gains Arrow of Harmony as a Sworn Paragon, the medal reward that gives
-              Sprint (a unit type's: Medal, by the slug of the reward its units have). Not by a script's undecoded links (an infusion's
-              names a quest whose event names a ruler's form), nor what the site doesn't show (a trigger, a story
-              event, a form trait: the Reshaper Dragons' gifts, Consume Flora)
+    given_by  {slug: [{kind, id} | {kind, name, tab...}]}: of the active abilities in play, what the site has that gives
+              them, for their cards to name. {kind, id}: what it judges (kind Spell, Hero Skill, Hero Item, Infusion,
+              Unit, Medal, Siege Project, Tome, Structure; id the site's): the Forbidden Tome signature skill that names
+              Fire Hex, the unit enchantment Tuning Kits for Overcharge, the Peacebringer that gains Arrow of Harmony as a
+              Sworn Paragon, the medal reward that gives Sprint (a unit type's: Medal, by the slug of the reward its
+              units have). {kind, name}: the first thing on the way up the site shows as a spell's source (InPlay.source):
+              Trait: Herbivore for Consume Flora, Realm Trait: The Ashen War for the Reshaper dragons' gifts, Ancient
+              Wonder: Archon Observatory, Ruler: Eldritch Sovereign, Hero Ambition: Conqueror. Not by a script's undecoded
+              links (an infusion's names a quest whose event names a ruler's form), but for a story event the site names
+              (an ancient wonder's, a happening's), whose script gives what it names (Free Their Souls)
 
 Only what nothing of the dump in play holds is looked at: an active ability the dump's units, hero skills, items and
 infusions don't have (the 68 abilities of LinkedAbilities.json, which effects give), and the status effects (which
@@ -40,13 +43,13 @@ What else is at the top (a story event, a happening, a map site, a trigger) is a
 """
 import argparse, collections, datetime, json, os, re, sys
 
-import aow4diff
+import aow4diff, alltexts, tooltips
 from citytree import Game, fields, refs, value, hexid, msgid
 from spells import holders
 
 # a reference under these fields names a thing without giving it
 NOT_GIVING = re.compile(r'Filter|Forbidden|Immun|Opposing|Type Link|Tooltip|Blocked|Overriding|Instant Expire|Requisite|'
-                        r'Condition|Exclu|Dispel|Prerequisite|Required|Must|Icon|FX|Visuali|Counter')
+                        r'Condition|Exclu|Incompatib|Dispel|Prerequisite|Required|Must|Icon|FX|Visuali|Counter')
 NOT_GIVERS = {'TFXResource', 'TGCALayerResource', 'TGameIconR', 'TDefaultGameConceptDescriptionResource', 'TGCNoesisTMLIconTag'}
 # not "Dummy": a property with no mechanics of its own is one, and the game gives it (the Forgotten Temple's souls' Doomed)
 UNUSED = re.compile(r'DISABLED|\bDisabled\b|Invalid|INVALID|\bUnused\b|UNUSED|DEPRECATED|Deprecated|\bTEST\b|\bTest\b|'
@@ -70,7 +73,7 @@ def paths(node, target, path=()):
 
 
 class InPlay:
-    def __init__(self, game, site):
+    def __init__(self, game, site, T=None):
         self.game = game
         read = lambda *p: json.load(open(os.path.join(site, *p), encoding='utf-8-sig'))
         # what the website already judges: (in play, what it is); and of what is in play, its kind and the site's id
@@ -102,6 +105,20 @@ class InPlay:
             for s in read('Data', 'EN', file + '.json'):
                 self.judged[hexid(s['resid'])] = (True, kind.capitalize() + ': ' + s['name'].replace('<br>', ' '))
                 self.site[hexid(s['resid'])] = (kind, s['id'])
+        # what the site shows as a source that it doesn't judge, for given_by (with the game's texts, T): spells.Sources'
+        # kinds (an ancient wonder by its event, a trait, a ruler, a happening, a culture), a realm trait by its pack (the
+        # Ashen War's Reshaper dragons' gifts), a hero destiny by its name (Conqueror, whose ambition rewards the
+        # Demolitionist trait); a ruler only one a player can pick (the Faction Creator's), a lord type template no ruler
+        # type names by the ruler whose template has its unit (the Eldritch Sovereign's equipment backgrounds)
+        self.sources = None
+        if T is not None:
+            from spells import Sources
+            from worldmap import realm_trait_packs
+            self.sources = Sources(game, T, site, [])
+            self.trait_packs = realm_trait_packs(game)
+            self.realm_traits = {hexid(t['resid']): t['name'] for t in read('Data', 'GEN', 'RealmTraits.json')['traits']}
+            self.rulers = {x['name'] for x in read('Data', 'GEN', 'FactionCreation.json') if x.get('type') in ('Ruler Origin', 'SubType')}
+            self.ruler_by_unit = {self.unit_of(t): n for t, n in self.sources.ruler.items() if t in game.raw and self.unit_of(t)}
         # a status effect's descriptions, by the property they apply
         self.descriptions = collections.defaultdict(set)
         for d in game.of_class('TMagicStatusEffectDescription'):
@@ -113,6 +130,22 @@ class InPlay:
         for p in game.of_class('TAbilityPluginProperty'):
             name = msgid(fields(game.node(p)).get('ScreenNameOverride'))
             if name: self.plugins[name].add(p)
+
+    def unit_of(self, rid):
+        return next((i for n, i in refs(fields(self.game.node(rid)).get('Unit Link'))), None)
+
+    def source(self, rid):
+        """what the site shows as giving what rid holds, for a resource it doesn't judge: [{kind, name, tab...}] or []. Not
+        a hero skill: the site judges those a player can get, spells.Sources would name the others (HS - Fire Bomb)"""
+        game = self.game
+        if not self.sources or rid in self.judged or game.cls(rid) == 'THeroSkill': return []
+        trait = self.trait_packs.get(os.path.basename(game.pack.get(rid, '')).lower())
+        if trait: return [{'kind': 'Realm Trait', 'name': self.realm_traits[trait]}] if trait in self.realm_traits else []
+        if game.cls(rid) == 'THeroDestinyR': return [{'kind': 'Hero Ambition', 'name': self.sources.named(rid)}]
+        if game.cls(rid) == 'TLordTypeTemplate':
+            name = self.sources.ruler.get(rid) or self.ruler_by_unit.get(self.unit_of(rid))
+            return [{'kind': 'Ruler', 'name': name}] if name in self.rulers else []
+        return self.sources.one(rid)
 
     def shown_by(self, rid):
         """the ability plugins that show an ability by its name"""
@@ -230,22 +263,31 @@ class InPlay:
             out[t] = (bool(alive.get(t)), sorted(reasons))
             if alive.get(t):
                 self.givers[t] = set()
-                self._givers(t, parents, tops, named, self.givers[t], set())
+                self._givers(t, parents, tops, named, self.givers[t], set(), target=True)
         return out
 
-    def _givers(self, r, parents, tops, named, acc, seen):
+    def _givers(self, r, parents, tops, named, acc, seen, target=False):
         """what the site has in play at the top of a way up from r; a medal reward (a unit type's: Champion Medal -
-        Sprint Property) by its id, the dump's slug of the reward its units have"""
+        Sprint Property) by its id, the dump's slug of the reward its units have; and on the way, the first thing the site
+        shows as a source that it doesn't judge (source: the Herbivore form trait, The Ashen War), as ('Source', its json)"""
         if r in seen: return
         seen.add(r)
+        if not target and not self.dead_end(r):
+            found = self.source(r)
+            if found:
+                for s in found: acc.add(('Source', json.dumps(s, sort_keys=True)))
+                return
         if r in tops:
             for g in named.get(r, [r]):
                 if self.judged.get(g, (False,))[0] and g in self.site: acc.add(self.site[g])
             return
         for p, field in parents.get(r, {}).items():
             if 'Medal Rewards' in field: acc.add(('Medal', r.lower()))
-            # not by a script's undecoded links: an infusion's names a quest whose event names a ruler's form
-            elif field != 'raw': self._givers(p, parents, tops, named, acc, seen)
+            # not by a script's undecoded links (an infusion's names a quest whose event names a ruler's form), but for
+            # an event the site names (an ancient wonder's, a happening's), whose script gives what it names: Free Their
+            # Souls, the Archon Observatory's
+            elif field != 'raw' or (self.game.cls(p) == 'TStoryEventResource' and self.source(p)):
+                self._givers(p, parents, tops, named, acc, seen)
 
     def _tops(self, r, parents, tops, acc, seen):
         if r in seen: return
@@ -291,8 +333,10 @@ def main():
     if not site: sys.exit('which website? pass --site or set "site" in config.json')
     acp = None if args.no_mod else args.acp or (aow4diff.mod_acps(cfg) or [None])[0]
     game = Game(cfg, acp)
+    game.cfg = cfg
     targets = {t: v for t, v in at_risk(site).items() if t in game.raw}
-    play = InPlay(game, site)
+    texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
+    play = InPlay(game, site, alltexts.Texts(game, texts))
     result = play.trace(list(targets))
     left_out, given_by = [], {}
     order = ('Spell', 'Hero Skill', 'Hero Item', 'Infusion', 'Unit', 'Medal', 'Siege Project', 'Tome', 'Structure')
@@ -302,7 +346,9 @@ def main():
         if not alive:
             left_out.append({'slug': slug, 'name': name, 'kind': kind, 'why': '; '.join(why[:4]) or 'Nothing gives it'})
         elif kind == 'Active' and play.givers.get(t):
-            given_by[slug] = [{'kind': k, 'id': i} for k, i in sorted(play.givers[t], key=lambda g: (order.index(g[0]), g[1]))]
+            judged = sorted((g for g in play.givers[t] if g[0] != 'Source'), key=lambda g: (order.index(g[0]), g[1]))
+            named = sorted((json.loads(g[1]) for g in play.givers[t] if g[0] == 'Source'), key=lambda s: (s['kind'], s['name']))
+            given_by[slug] = [{'kind': k, 'id': i} for k, i in judged] + named
     out = os.path.join(site, 'Data', 'GEN', 'AbilitiesInPlay.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
