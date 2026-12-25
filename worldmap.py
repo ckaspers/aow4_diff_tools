@@ -54,8 +54,6 @@ REGION_TYPE = 'HAPPENINGS@TYPE@TSR@NAME'
 # Ruin's Age of War. Its quest's closing event gives the age's effects itself (Desolations of War: Outro Event), where
 # Age of Magic's and Age of Death's start a happening (the maintainer, 2026-12-24: add a card for it)
 EVENT_HAPPENINGS = {'0000048F000003F1': '000004C000000CC3'}    # Vision of Ruin - Age of War - Happening - Icon
-# a story realm's scripts, by their pack
-STORY_SCRIPT = re.compile(r'/Realm_Scripts/')
 # the groups whose happenings show their kind's icon, one file for all (Cosmic Constellation - Icon: Sign of the
 # Huntress, Starry-eyed Enlightenment...; Oceanic Minor Happening- Icon: all the Oceanic ones); the others have their own
 KIND_ICON_GROUPS = ('Minor', 'Major', 'Oceanic')
@@ -229,15 +227,22 @@ def landmarks(game, T, icons, site, warn):
         for n, i in refs(fields(game.node(r)).get('Required Structure Properties')): needed_by.setdefault(i, []).append(unit_of[r])
     picture_of = pictures(site)
     ench_dir, icon_dir = os.path.join(site, 'Icons', 'CombatEnchantments'), os.path.join(site, 'Icons', 'WorldStructures')
-    # a landmark a story realm's script names is the realm's, not a map's: the Leviathan's Eyes, Tail and Tentacles, which
-    # only Secrets of the Archmages' first story realm wakes (its Leviathan Happening). Every landmark has a random map
-    # definition, so that tells nothing
-    from spells import holders    # spells.py imports this module
+    # a landmark a random map gives no name is a story realm's, not a map's: every landmark has a random map definition,
+    # and a map names each it places by one of its definition's Structure Names (Chained Demon's four: Chained
+    # Hellion...); a story realm's copy has none. These are the Leviathan's Eyes, Tail and Tentacles, which only Secrets
+    # of the Archmages' first story realm wakes (its Leviathan Happening; 2026-12-14, the maintainer's call, then by
+    # their story realm's script), and The Great Adversary, "Version specifically used in the Obbadoth Story Realm",
+    # the Chained Hellion's look and effects as Perishing Archnemesis (the maintainer, 2026-12-25: "Chained Hellion and
+    # Perishing Archnemesis are the same, I think one of them is from the Story Realm.")
     marks = [rid for rid in game.of_class('TStructureR') if game.name(rid).endswith('- Landmark')]
-    held = holders(game, set(marks))
+    map_named = set()
+    for d in game.of_class('TRMGStructureDefinition'):
+        df = fields(game.node(d))
+        core, names = refs(df.get('Core Structure')), df.get('Structure Names')
+        if core and names and names[0] == 'l' and names[1]: map_named.add(core[0][1])
     got = {}
     for rid in marks:
-        if any(STORY_SCRIPT.search(game.pack.get(h) or '') for h in held.get(rid, ())): continue
+        if rid not in map_named: continue
         f = fields(game.node(rid))
         name = alltexts.plain_name(text_of(T, rid, 'Screen Name'))
         if name in got: continue    # the Ancient Dragon Hoard's underground copy
@@ -259,7 +264,7 @@ def landmarks(game, T, icons, site, warn):
         parts = re.split(r'(?<=</bulletlist>)(?:<br>)*(?=A \[hyperlink,GLOBAL\.CityConcept\])', text, maxsplit=1)
         if len(parts) < 2: warn.append('%s: no city part in its text' % name)
         picture = picture_of.get(re.sub(r'@NAME$', '', msgid(f.get('Screen Name')) or ''))
-        # the realm-generated Chained Hellion is the story's Perishing Archnemesis to look at
+        # the random map's Chained Hellion (CHAINED_DEMON_RMG@NAME, which upstream's lists lack) by its DataStoreTag
         tag = (value(f.get('DataStoreTag')) or '').lower()
         if not picture and os.path.exists(os.path.join(site, 'Icons', 'StructurePics', tag + '.png')): picture = tag
         icon = icons.write(refs(f.get('Icon')), icon_dir, 'landmark_' + key_of(name))
