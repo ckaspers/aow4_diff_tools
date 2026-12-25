@@ -6,6 +6,13 @@ the live game with a mod on top if one is given.
 Writes Data/GEN/AbilitiesInPlay.json:
 
     left_out  [{slug, name, kind (Active, Status), why}]: what the Abilities pages leave out, and what it comes down to
+    given_by  {slug: [{kind, id}]}: of the active abilities in play, what the site has that gives them (kind: Spell, Hero
+              Skill, Hero Item, Infusion, Unit, Medal, Siege Project, Tome, Structure; id: the site's), for their cards to
+              name: the Forbidden Tome signature skill that names Fire Hex, the unit enchantment Tuning Kits for
+              Overcharge, the Peacebringer that gains Arrow of Harmony as a Sworn Paragon, the medal reward that gives
+              Sprint (a unit type's: Medal, by the slug of the reward its units have). Not by a script's undecoded links (an infusion's
+              names a quest whose event names a ruler's form), nor what the site doesn't show (a trigger, a story
+              event, a form trait: the Reshaper Dragons' gifts, Consume Flora)
 
 Only what nothing of the dump in play holds is looked at: an active ability the dump's units, hero skills, items and
 infusions don't have (the 68 abilities of LinkedAbilities.json, which effects give), and the status effects (which
@@ -66,30 +73,35 @@ class InPlay:
     def __init__(self, game, site):
         self.game = game
         read = lambda *p: json.load(open(os.path.join(site, *p), encoding='utf-8-sig'))
-        # what the website already judges: (in play, what it is)
-        self.judged = {}
+        # what the website already judges: (in play, what it is); and of what is in play, its kind and the site's id
+        self.judged, self.site = {}, {}
         unused = {r for r, e in read('Data', 'GEN', 'UnitExtras.json').items() if e.get('unused')}
         for u in read('Data', 'EN', 'Units.json'):
             dead = u['id'] in ('fracture', 'townsman') or any(x['slug'] in DEPRECATED_PASSIVES for x in u['primary_passives'])
             what = 'Deprecated unit: ' if dead else 'Unused unit: ' if str(u['resid']) in unused else 'Unit: '
             self.judged[hexid(u['resid'])] = (what == 'Unit: ', what + (u['name'] or u['id']))
+            self.site[hexid(u['resid'])] = ('Unit', u['id'])
         out = {s['id'] for s in read('Data', 'GEN', 'HeroSkillSources.json')['left_out']}
         for s in read('Data', 'EN', 'HeroSkills.json'):
             if s.get('resid'):
                 alive = bool(s.get('name')) and s['id'] not in out
                 self.judged[hexid(s['resid'])] = (alive, ('Hero skill: ' if alive else 'Hero skill no one can get: ') + str(s.get('name')))
+                self.site[hexid(s['resid'])] = ('Hero Skill', s['id'])
         bases = {str(t['base_hero_item_resid']) for t in read('Data', 'EN', 'ItemForgeTypes.json') if t.get('base_hero_item_resid')}
         for i in read('Data', 'EN', 'HeroItems.json'):
-            if i.get('tier_numerals') or str(i['resid']) in bases: self.judged[hexid(i['resid'])] = (True, 'Hero item: ' + i['name'])
-        for i in read('Data', 'EN', 'ItemForgeUpgrades.json'): self.judged[hexid(i['resid'])] = (True, 'Infusion: ' + i['name'])
+            if i.get('tier_numerals') or str(i['resid']) in bases:
+                self.judged[hexid(i['resid'])] = (True, 'Hero item: ' + i['name']); self.site[hexid(i['resid'])] = ('Hero Item', i['id'])
+        for i in read('Data', 'EN', 'ItemForgeUpgrades.json'):
+            self.judged[hexid(i['resid'])] = (True, 'Infusion: ' + i['name']); self.site[hexid(i['resid'])] = ('Infusion', i['id'])
         book = read('Data', 'GEN', 'SpellBook.json')
         in_book, out_book = {s['id'] for s in book['spells']}, {s['name'] for s in book['left_out']}
         for s in read('Data', 'EN', 'Spells.json'):
-            if s['id'] in in_book: self.judged[hexid(s['resid'])] = (True, 'Spell: ' + s['name'])
+            if s['id'] in in_book: self.judged[hexid(s['resid'])] = (True, 'Spell: ' + s['name']); self.site[hexid(s['resid'])] = ('Spell', s['id'])
             elif s['name'] in out_book: self.judged[hexid(s['resid'])] = (False, 'Spell no one can get: ' + s['name'])
-        for s in read('Data', 'EN', 'SiegeProjects.json'): self.judged[hexid(s['resid'])] = (True, 'Siege project: ' + s['name'])
-        for t in read('Data', 'EN', 'Tomes.json'): self.judged[hexid(t['resid'])] = (True, 'Tome: ' + t['name'])
-        for s in read('Data', 'EN', 'StructureUpgrades.json'): self.judged[hexid(s['resid'])] = (True, 'Structure: ' + s['name'].replace('<br>', ' '))
+        for kind, file in (('Siege Project', 'SiegeProjects'), ('Tome', 'Tomes'), ('Structure', 'StructureUpgrades')):
+            for s in read('Data', 'EN', file + '.json'):
+                self.judged[hexid(s['resid'])] = (True, kind.capitalize() + ': ' + s['name'].replace('<br>', ' '))
+                self.site[hexid(s['resid'])] = (kind, s['id'])
         # a status effect's descriptions, by the property they apply
         self.descriptions = collections.defaultdict(set)
         for d in game.of_class('TMagicStatusEffectDescription'):
@@ -164,7 +176,8 @@ class InPlay:
         return giving[0] if giving else None
 
     def trace(self, targets, depth=16):
-        """{target: (in play, [what it comes down to])}"""
+        """{target: (in play, [what it comes down to])}; and self.givers: {target: {(kind, site id)}}, what the site has in
+        play that gives it, a unit type's medal reward as ('Medal', its slug)"""
         game = self.game
         parents = collections.defaultdict(dict)
         frontier, seen = set(targets), set(targets)
@@ -185,6 +198,7 @@ class InPlay:
         # names its DataStoreTag
         alive = {}
         tops = {}
+        named = {}
         targets = set(targets)
         for r in seen | {p for ps in parents.values() for p in ps}:
             dead = self.dead_end(r, own=r in targets)
@@ -199,7 +213,7 @@ class InPlay:
         for r in [r for r, a in alive.items() if a is None]:
             by = self.namers(r)
             alive[r] = bool(by)
-            if by: tops[r] = 'Named by ' + self.judged[by[0]][1]
+            if by: tops[r] = 'Named by ' + self.judged[by[0]][1]; named[r] = by
         changed = True
         while changed:
             changed = False
@@ -209,11 +223,29 @@ class InPlay:
                     alive[r] = True
                     changed = True
         out = {}
+        self.givers = {}
         for t in targets:
             reasons = set()
             self._tops(t, parents, tops, reasons, set())
             out[t] = (bool(alive.get(t)), sorted(reasons))
+            if alive.get(t):
+                self.givers[t] = set()
+                self._givers(t, parents, tops, named, self.givers[t], set())
         return out
+
+    def _givers(self, r, parents, tops, named, acc, seen):
+        """what the site has in play at the top of a way up from r; a medal reward (a unit type's: Champion Medal -
+        Sprint Property) by its id, the dump's slug of the reward its units have"""
+        if r in seen: return
+        seen.add(r)
+        if r in tops:
+            for g in named.get(r, [r]):
+                if self.judged.get(g, (False,))[0] and g in self.site: acc.add(self.site[g])
+            return
+        for p, field in parents.get(r, {}).items():
+            if 'Medal Rewards' in field: acc.add(('Medal', r.lower()))
+            # not by a script's undecoded links: an infusion's names a quest whose event names a ruler's form
+            elif field != 'raw': self._givers(p, parents, tops, named, acc, seen)
 
     def _tops(self, r, parents, tops, acc, seen):
         if r in seen: return
@@ -260,22 +292,26 @@ def main():
     acp = None if args.no_mod else args.acp or (aow4diff.mod_acps(cfg) or [None])[0]
     game = Game(cfg, acp)
     targets = {t: v for t, v in at_risk(site).items() if t in game.raw}
-    result = InPlay(game, site).trace(list(targets))
-    left_out = []
+    play = InPlay(game, site)
+    result = play.trace(list(targets))
+    left_out, given_by = [], {}
+    order = ('Spell', 'Hero Skill', 'Hero Item', 'Infusion', 'Unit', 'Medal', 'Siege Project', 'Tome', 'Structure')
     for t, (alive, why) in sorted(result.items(), key=lambda x: (targets[x[0]][0], targets[x[0]][2])):
         kind, slug, name = targets[t]
         if args.verbose and alive: print('  in play  %-7s %-32s %s' % (kind, name[:32], '; '.join(why)[:150]))
         if not alive:
             left_out.append({'slug': slug, 'name': name, 'kind': kind, 'why': '; '.join(why[:4]) or 'Nothing gives it'})
+        elif kind == 'Active' and play.givers.get(t):
+            given_by[slug] = [{'kind': k, 'id': i} for k, i in sorted(play.givers[t], key=lambda g: (order.index(g[0]), g[1]))]
     out = os.path.join(site, 'Data', 'GEN', 'AbilitiesInPlay.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
-                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'left_out': left_out},
+                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'left_out': left_out, 'given_by': given_by},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
     c = collections.Counter(e['kind'] for e in left_out)
-    print('%d abilities and status effects nothing of the dump holds; left out: %d active, %d status -> %s'
-          % (len(targets), c['Active'], c['Status'], out))
+    print('%d abilities and status effects nothing of the dump holds; left out: %d active, %d status; %d active with what gives them -> %s'
+          % (len(targets), c['Active'], c['Status'], len(given_by), out))
     for e in left_out: print('  out  %-7s %-32s %s' % (e['kind'], e['name'][:32], e['why'][:160]))
 
 
