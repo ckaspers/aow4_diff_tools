@@ -72,17 +72,6 @@ def dlc_of(game, rid):
     return dlc.upper() if dlc not in ('Title', 'MOD') else None
 
 
-def icon_libraries(game):
-    """the libraries GameIcons reads: the gameplay icons' (GAMEPLAY_ICONS_*), and those the happenings' icons are in
-    (the Cosmic kinds', QuestIcon_CosmicConstellation..., are in INTERFACEASSETS_ELDRITCHREALMS)"""
-    libs = {'GAMEPLAY_ICONS'}
-    for rid in game.of_class('TScriptedWorldCrisisResource'):
-        link = refs(fields(game.node(rid)).get('Icon - Default'))
-        m = tmlicons.TXA.search(game.raw[link[0][1]]) if link and link[0][1] in game.raw else None
-        if m: libs.add(m.group(1).decode())
-    return tuple(sorted(libs))
-
-
 def key_of(name):
     return re.sub(r'[^a-z0-9]+', '_', re.sub(r'<[^>]+>', '', name).lower().replace("'", '')).strip('_')
 
@@ -763,7 +752,7 @@ def main():
     texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
     T = alltexts.Texts(game, texts)
     WORDS.update(PLAY)
-    icons = GameIcons(game, icon_libraries(game))
+    icons = GameIcons(game)
     warn = []
     head = {'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
             'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None}

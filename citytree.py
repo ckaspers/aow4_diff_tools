@@ -726,8 +726,9 @@ def main():
         if not (c['icon'] and icons.write([(None, c['icon'])], folder, c['icon'])):
             warn.append('no icon for the culture %s' % c['key'])
             c['icon'] = None
-    # a root's, out of the city structures' library, as Icons/UpgradeIcons/<icon id>.png, the dump's name for the others'
-    icons, folder = GameIcons(game, 'CITYUPGRADES_ICONS'), os.path.join(site, 'Icons', 'UpgradeIcons')
+    # a root's, out of the city structures' library (CITYUPGRADES_ICONS), as Icons/UpgradeIcons/<icon id>.png, the dump's
+    # name for the others'
+    folder = os.path.join(site, 'Icons', 'UpgradeIcons')
     for r in data['roots']:
         if r['icon'] and icons.write([(None, r['icon'])], folder, r['icon']): r['icon'] = 'UpgradeIcons/' + r['icon']
         else: warn.append('no icon for the root %s' % r['key']); r['icon'] = None

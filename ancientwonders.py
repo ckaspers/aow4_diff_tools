@@ -322,23 +322,28 @@ def unit_pools(game, texts):
 
 
 class GameIcons:
-    """TGameIconR images out of the gameplay icon libraries, as realmtraits.py reads them, or out of others whose names start
-    with prefix, or with one of a tuple of them (CITYUPGRADES_ICONS: the city structures', citytree.py's roots;
-    worldmap.icon_libraries)"""
-    def __init__(self, game, prefix='GAMEPLAY_ICONS'):
+    """TGameIconR images out of the icon library each names, as realmtraits.py reads them: [GAMEPLAY_ICONS]TXA\\47 and
+    the other gameplay icons; the status icons' SHARED_PASSIVE_UNITPROPERTIES_ICONS (an Ancient Wonder's Burning, its
+    Sundered Defense); the Cosmic happenings' kinds' INTERFACEASSETS_ELDRITCHREALMS; the city structures'
+    CITYUPGRADES_ICONS (citytree.py's roots). A library is read the first time an icon names it"""
+    def __init__(self, game):
         self.game, self.images, self.ids = game, {}, {}
-        for path in clbicons.libraries(game.cfg['game']):
-            lib = tmlicons.library_name(path)
-            if lib and lib.startswith(prefix):
-                library = clbicons.Library(path)
-                self.images[lib] = (library, dict(library.images()))
-                self.ids[lib] = realmtraits.atlas_names(path)
+        self.paths = {tmlicons.library_name(p): p for p in clbicons.libraries(game.cfg['game'])}
+
+    def _library(self, lib):
+        """whether the game has the library: its images and atlas records, read once"""
+        if lib not in self.images:
+            if not self.paths.get(lib): return False
+            library = clbicons.Library(self.paths[lib])
+            self.images[lib] = (library, dict(library.images()))
+            self.ids[lib] = realmtraits.atlas_names(self.paths[lib])
+        return True
 
     def _image(self, link):
         """(library, image name) of a reference list's first icon, None if it names no image that can be read"""
         raw = self.game.raw.get(link[0][1]) if link else None
         m = tmlicons.TXA.search(raw) if raw else None
-        if not m or m.group(1).decode() not in self.images: return None
+        if not m or not self._library(m.group(1).decode()): return None
         lib = m.group(1).decode()
         at = m.end()
         length = struct.unpack_from('<I', raw, at)[0]
