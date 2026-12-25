@@ -16,6 +16,9 @@ A dump passive may share the ability's name (the Seamare's Water Shift gives the
 Hex is the status the Fire Hex ability inflicts): the ability is still written, and its tags tell the website which
 of the two a link means.
 
+So is an ability a unit enchantment gives that the dump has no copy of (Staves of Mending's Mending Touch: the dump's of
+that name is a hero skill's), so a unit card shows it with the enchantment; its tag only if a link by it opens it.
+
 An ability is a TAbilityProperty; linked means a game text names its DataStoreTag ({GLOBAL.PROPERTIES.<tag>...}).
 Texts are filled in as all.json's are (alltexts.Texts). Run it before alltexts.py, which leaves these abilities out of
 the concept tooltips: the site opens the ability's own tooltip, as the game does.
@@ -23,8 +26,8 @@ the concept tooltips: the site opens the ability's own tooltip, as the game does
 """
 import argparse, collections, json, os, re, struct, sys
 
-import aow4diff, alltexts, clbicons, realmtraits, tmlicons, tooltips
-from citytree import Game, fields, refs, value, msgid
+import aow4diff, alltexts, clbicons, enchantments, realmtraits, tmlicons, tooltips
+from citytree import Game, fields, refs, value, msgid, hexid
 
 # AbilityType, left out at its default 0
 ACTIONS = {0: 'repeatingaction', 1: 'singleuseaction', 2: 'fullaction', 3: 'fullactioncontinue', 4: 'freeaction',
@@ -192,6 +195,21 @@ def main():
         e = abilities.entry(rid)
         if e['name'] and e['name'].lower() not in dumped:
             entries.setdefault(e['name'], dict(e, tags=[]))['tags'].append(tag)
+    # and the abilities unit enchantments give that the dump has no copy of: Staves of Mending's Mending Touch (+15
+    # Temporary Hit Points) and Tuning Kits' Overcharge (a Construct, range 1), whose names the dump has for hero skills'
+    # (+25; any non-hero unit, range 2) (2026-12-25, the maintainer: "The 4 unit card and enchantment issues should also
+    # be fixed"). A tag goes with the one a link by it opens, the game's first (alltexts' in_group): both are, so
+    # Tuning Kits' and Staves of Mending's texts open them, and so does the Order hero skill's Mending Touch link
+    held = enchantments.site_abilities(game, dump)
+    for s in json.load(open(os.path.join(site, 'Data', 'EN', 'Spells.json'), encoding='utf-8-sig')):
+        if 'Unit Enchantment' not in s.get('spellType', ''): continue
+        for up in enchantments.unit_upgrades(game, hexid(s['resid'])):
+            for rid in enchantments.upgrade_properties(game, up):
+                if game.cls(rid) != 'TAbilityProperty' or rid.lower() in held: continue
+                e = abilities.entry(rid)
+                if not e['name'] or e['name'] in entries: continue
+                tag = value(fields(game.node(rid)).get('DataStoreTag'))
+                entries[e['name']] = dict(e, tags=[tag] if tag in tags and T.in_group('PROPERTIES', tag)[0] == rid else [])
     for e in entries.values(): e['tags'] = sorted(set(e['tags']))
     entries = sorted(entries.values(), key=lambda e: e['name'])
     libraries, icons = icon_images(cfg), 0

@@ -37,7 +37,9 @@ the first .acp in the Mods folder.
                   hit (Critical Chance: Base Attack's 10): the dump has none of it. The game's ability tooltip shows the
                   sum of all that apply after the range, none where it is 0 (a Peacebringer's Shoot Bow with Artisan
                   Armaments and Fateful Imbuement: 50%, the maintainer's screenshot, 2026-11-24)
-    ability_crit  {ability slug: crit}: an ability's own, every ability of the site's (an item's Trueshot: 20)
+    ability_crit  {ability slug: crit}: an ability's own, every ability of the site's (an item's Trueshot: 20), and
+                  an item's ability what the item's own ability modifier properties give it (Bloody Edge's Charge
+                  Strike: 50)
 
 How the game links them (checked 2026-11-24 against the site's unit classes, which match exactly):
 - A unit enchantment is a spell with Is Unit Enchantment. Its targeters' effects give a side property
@@ -96,6 +98,62 @@ def unit_upgrades(game, spell):
         refs_in(game.node(r), nxt)
         todo.extend(nxt)
     return sorted(out)
+
+
+def upgrade_properties(game, rid):
+    """an upgrade's properties, through groups (not those that apply only sometimes)"""
+    out, stack, seen = [], [rid], set()
+    while stack:
+        p = stack.pop()
+        if p in seen or p not in game.raw: continue
+        seen.add(p)
+        if game.cls(p) in SOMETIMES: continue
+        f = fields(game.node(p))
+        for n, q in refs(f.get('Properties')) + refs(f.get('List')):
+            if q in game.raw and game.cls(q) not in LOOKS:
+                out.append(q); stack.append(q)
+    return out
+
+
+def ability_resources(game):
+    """the game's abilities by their name as the dump's slugs write it"""
+    def snake(s): return s.lower().replace(' - ', ' ').replace(':', '').replace("'", '').replace('/', '_').strip().replace(' ', '_')
+    by = collections.defaultdict(list)
+    for r in game.raw:
+        if game.cls(r) == 'TAbilityProperty': by[snake(game.name(r))].append(r)
+    return by
+
+
+def ability_of(game, slug, by, only=False):
+    """the game's ability a dump slug is: its id, or the first ability of its name (only: the one, if only one has it)"""
+    if re.fullmatch(r'[0-9a-fA-F]{16}', slug):
+        return slug.upper() if slug.upper() in game.raw else None
+    m = re.match(r'(.*?)((_[0-9A-Fa-f]{16})+)$', slug)
+    c = by.get(m.group(1) if m else slug, [])
+    return c[0] if c and (len(c) == 1 or not only) else None
+
+
+def site_abilities(game, *lists):
+    """{the game's ability id in lower case: the site's slug for it}, of lists of the site's abilities. A slug is the
+    ability's id, or its name with the ids of the units the dump found it on ("awaken_ability_000003E3000052ED": the
+    Dormant Enchantment's Awaken; Assign Bounty's two, one game ability, under the first): taken where only one ability
+    has that name. An id slug wins over a name slug, and the dump's over LinkedAbilities.json's"""
+    by, out = ability_resources(game), {}
+    for abilities in reversed(lists):
+        for a in abilities:
+            if re.fullmatch(r'[0-9a-fA-F]{16}', a['slug']): out[a['slug'].lower()] = a['slug']
+    for abilities in lists:
+        for a in abilities:
+            r = ability_of(game, a['slug'], by, only=True)
+            if r: out.setdefault(r.lower(), a['slug'])
+    return out
+
+
+def fits(flt, names):
+    """whether requisites (names) pass a filter {any, none, all}: any of the first (if it has any), none of the
+    second, all of the third"""
+    return ((not flt['any'] or any(n in names for n in flt['any'])) and not any(n in names for n in flt['none'])
+            and all(n in names for n in flt['all']))
 
 
 def blank(node):
@@ -162,36 +220,17 @@ class Enchantments:
 
     def ability_resources(self):
         """the dump's ability slug -> the game's ability"""
-        def snake(s): return s.lower().replace(' - ', ' ').replace(':', '').replace("'", '').replace('/', '_').strip().replace(' ', '_')
-        by = collections.defaultdict(list)
-        for r in self.g.raw:
-            if self.g.cls(r) == 'TAbilityProperty': by[snake(self.g.name(r))].append(r)
-        return by
+        return ability_resources(self.g)
 
     def ability_of(self, slug, by):
-        if re.fullmatch(r'[0-9a-fA-F]{16}', slug):
-            return slug.upper() if slug.upper() in self.g.raw else None
-        m = re.match(r'(.*?)((_[0-9A-Fa-f]{16})+)$', slug)
-        c = by.get(m.group(1) if m else slug, [])
-        return c[0] if c else None
+        return ability_of(self.g, slug, by)
 
     # ---- an enchantment ----
     def upgrades(self, spell):
         return unit_upgrades(self.g, spell)
 
     def closure(self, rid):
-        """an upgrade's properties, through groups (not those that apply only sometimes)"""
-        out, stack, seen = [], [rid], set()
-        while stack:
-            p = stack.pop()
-            if p in seen or p not in self.g.raw: continue
-            seen.add(p)
-            if self.g.cls(p) in SOMETIMES: continue
-            f = fields(self.g.node(p))
-            for n, q in refs(f.get('Properties')) + refs(f.get('List')):
-                if q in self.g.raw and self.g.cls(q) not in LOOKS:
-                    out.append(q); stack.append(q)
-        return out
+        return upgrade_properties(self.g, rid)
 
     def filter(self, node):
         f = fields(node)
@@ -393,9 +432,10 @@ class Enchantments:
     def build(self):
         g, site = self.g, self.site
         spells = {hexid(s['resid']): s for s in read(site, 'Data', 'EN', 'Spells.json') if 'Unit Enchantment' in s.get('spellType', '')}
-        # the site's slugs as it writes them (an id in upper or lower case), by the id in lower case
-        site_slugs = {a['slug'].lower(): a['slug'] for a in read(site, 'Data', 'GEN', 'LinkedAbilities.json')}
-        site_slugs.update({a['slug'].lower(): a['slug'] for a in read(site, 'Data', 'EN', 'Abilities.json')})
+        # the site's slugs as it writes them (an id in upper or lower case, or the name with ids), by the id in lower case
+        # (2026-12-25, the maintainer: "The 4 unit card and enchantment issues should also be fixed": the Dormant
+        # Enchantment's Awaken and Bounty Hunter's Writ's Assign Bounty are the dump's by their names)
+        site_slugs = site_abilities(g, read(site, 'Data', 'EN', 'Abilities.json'), read(site, 'Data', 'GEN', 'LinkedAbilities.json'))
         out = {}
         for rid, s in spells.items():
             if rid not in g.raw:
@@ -441,6 +481,20 @@ class Enchantments:
             aid = self.item_ability_of(a['slug'], by)
             if aid and a['slug'] not in ability_crit and self.ability_crit(aid):
                 ability_crit[a['slug']] = self.ability_crit(aid)
+        # and an item's ability what the item's own ability modifiers give it, by their requisites: Bloody Edge's +50% to
+        # its Charge Strike, the Item Forge's ability, from the item's "Bloody Edge - Ability Modifier" (2026-12-25, the
+        # maintainer: "The 4 unit card and enchantment issues should also be fixed"). An item's slug is its own
+        for item in read(site, 'Data', 'EN', 'HeroItems.json'):
+            iid = hexid(item['resid'])
+            if iid not in g.raw: continue
+            mods = [m for m in (self.attack(p) for n, p in refs(fields(g.node(iid)).get('Properties'))
+                                if p in g.raw and g.cls(p) == 'TUnitAbilityModifierProperty') if m and m.get('crit')]
+            for s in item.get('ability_slugs', []):
+                aid = self.item_ability_of(s['slug'], by)
+                if not aid: continue
+                reqs = {g.name(r) for n, r in refs(fields(g.node(aid)).get('Requisites'))}
+                bonus = sum(m['crit'] for m in mods if 'ability_type' not in m and fits(m['filter'], reqs))
+                if bonus: ability_crit[s['slug']] = ability_crit.get(s['slug'], 0) + bonus
         return {'enchantments': out, 'units': units, 'abilities': abilities, 'multipliers': multipliers,
                 'crit': crit, 'ability_crit': ability_crit}
 
