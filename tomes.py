@@ -24,7 +24,8 @@ Writes Data/GEN/TomeExtras.json:
                         found by its Screen Name among the TGridSkills whose Group Link is the tome; written to
                         Icons/TomeSkillIcons/<icon>.png, where missing
     ascensions  {hero skill id: [tome ids]}: the tomes of an Ascension, one of which the empire must have researched for its
-                heroes to be offered it: each TPlayerEmpireHeroBonusTrait but a Secret Spell, its Hero Skills (the dump's
+                heroes to be offered it: each TPlayerEmpireHeroBonusTrait but a Secret Spell (`bonus_trait_kinds`: one whose
+                filter names an artifact token's tag), its Hero Skills (the dump's
                 HeroSkills.json, by resid), and the tomes whose Tags hold a tag its Availability Tag Filter names (One or
                 More of them: every filter is so as of 2026-12-17; another shape is reported and left out). Lowest tier
                 first. The filter names tags several tomes share: Warlord Commands takes the five with
@@ -88,6 +89,23 @@ def any_of(lines):
     return want
 
 
+def bonus_trait_kinds(game):
+    """{TPlayerEmpireHeroBonusTrait: kind}: an Ascension's Availability Tag Filter names a tome's tag (a TGridSkillGroup's),
+    a Secret Spell's a Shrouded Isle artifact's (a TTokenDefinition's: "SecretsOfTheArchmagesArtifacts.ZaethylArtifact").
+    Told apart so since 2026-12-26 (the maintainer: "Yes, do all three"; was "Secret Spell" in the trait's name); None for
+    one whose filter names neither, or is of another shape. Shared with heroskills.py"""
+    holder = {}
+    for cls, kind in (('TGridSkillGroup', 'Ascension'), ('TTokenDefinition', 'Secret Spell')):
+        for r in game.of_class(cls):
+            for t in tags(fields(game.node(r)).get('Tags')): holder.setdefault(t, kind)
+    out = {}
+    for b in game.of_class('TPlayerEmpireHeroBonusTrait'):
+        tf = fields(game.node(b)).get('Availability Tag Filter')
+        kinds = {holder[t] for t in any_of(tf[1] if tf and tf[0] == 'f' else ()) or () if t in holder}
+        out[b] = kinds.pop() if len(kinds) == 1 else None
+    return out
+
+
 def build(game, site, texts, write_icon=lambda link: link[0][1]):
     read = lambda *p: json.load(open(os.path.join(site, *p), encoding='utf-8-sig'))
     dumped = {hexid(t['resid']): t for t in read('Data', 'EN', 'Tomes.json') if t['id']}
@@ -140,9 +158,10 @@ def build(game, site, texts, write_icon=lambda link: link[0][1]):
 
     skills = {hexid(s['resid']): s['id'] for s in read('Data', 'EN', 'HeroSkills.json') if s.get('resid')}
     ascensions = {}
+    kinds = bonus_trait_kinds(game)
     for b in game.of_class('TPlayerEmpireHeroBonusTrait'):
         name = game.name(b)
-        if 'Secret Spell' in name: continue
+        if kinds[b] == 'Secret Spell': continue
         f = fields(game.node(b))
         tf = f.get('Availability Tag Filter')
         want = any_of(tf[1] if tf and tf[0] == 'f' else ())

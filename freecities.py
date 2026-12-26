@@ -177,6 +177,32 @@ def link_text(game, texts, rid, field):
     return texts.get(msgid(node) or '', '') if node else ''
 
 
+def dwelling_cores(game):
+    """[(tags, Screen Name msgid, house, city)] of the dwellings: a map structure definition (TRMGStructureDefinition) names
+    a city core (TCityR) and a house (THouseR) with House Trade Settings. Shared with heroitems.py (2026-12-26), which
+    found a dwelling by its resources' names until then"""
+    from alltexts import all_refs
+    out = []
+    for r in game.of_class('TRMGStructureDefinition'):
+        linked = [(game.cls(i), i) for n, i in all_refs(game.node(r)) if i in game.raw]
+        city = next((i for c, i in linked if c == 'TCityR'), None)
+        house = next((i for c, i in linked if c == 'THouseR'), None)
+        if city and house and refs(fields(game.node(house)).get('House Trade Settings')):
+            f = fields(game.node(city))
+            out.append((set(tags(f.get('Tags'))), msgid(f.get('Screen Name')), house, city))
+    return out
+
+
+def set_house(game, cores, set_rid):
+    """a house upgrade set's house: the set's City Tag Filter names the core's tag (the Crystal and Pirate Dwellings'), else
+    the set has the core's Screen Name (the Umbral Dwelling's); None when that tells no one house"""
+    f = fields(game.node(set_rid))
+    wanted = set(re.findall(r"Contains '([^']+)'", str(f.get('City Tag Filter'))))
+    name = msgid(f.get('Screen Name'))
+    found = [h for t, n, h, c in cores if wanted & t] or [h for t, n, h, c in cores if not wanted and n == name]
+    return found[0] if len(set(found)) == 1 else None
+
+
 class Trades:
     """a dwelling's House Trades: what its house (THouseR) offers, through its House Trade Settings' Required and Optional
     trade options, and what the set adds (a Pirate Dwelling personality's, its Mandatory upgrade holding trade options)"""
@@ -185,16 +211,7 @@ class Trades:
         import alltexts
         from alltexts import all_refs
         self.game, self.texts, self.warn, self.markup, self.all_refs = game, texts, warn, alltexts.site_markup, all_refs
-        # a set's house: a map structure definition names a city core and a house; the set's City Tag Filter names the
-        # core's tag (the Crystal and Pirate Dwellings'), else the set has the core's Screen Name (the Umbral Dwelling's)
-        self.cores = []
-        for r in game.of_class('TRMGStructureDefinition'):
-            linked = [(game.cls(i), i) for n, i in all_refs(game.node(r)) if i in game.raw]
-            city = next((i for c, i in linked if c == 'TCityR'), None)
-            house = next((i for c, i in linked if c == 'THouseR'), None)
-            if city and house and refs(fields(game.node(house)).get('House Trade Settings')):
-                f = fields(game.node(city))
-                self.cores.append((set(tags(f.get('Tags'))), msgid(f.get('Screen Name')), house))
+        self.cores = dwelling_cores(game)
         # a bond's place: how many states lead to it (War, Truce, Salt Bond...)
         prev = {}
         for s in game.of_class('THouseDiplomaticStateDefinition'):
@@ -222,11 +239,7 @@ class Trades:
                 for n, p in refs(fields(game.node(rid)).get('Required Unlock Side Properties')): self.unlocking.setdefault(p, []).append(rid)
 
     def house(self, set_rid):
-        f = fields(self.game.node(set_rid))
-        wanted = set(re.findall(r"Contains '([^']+)'", str(f.get('City Tag Filter'))))
-        name = msgid(f.get('Screen Name'))
-        found = [h for t, n, h in self.cores if wanted & t] or [h for t, n, h in self.cores if not wanted and n == name]
-        return found[0] if len(set(found)) == 1 else None
+        return set_house(self.game, self.cores, set_rid)
 
     def __call__(self, set_rid, kind):
         """[{bond, offers}] in the bonds' order, each bond's offers in the game's; [] for a set with no house"""

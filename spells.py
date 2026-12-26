@@ -269,6 +269,23 @@ def holders(game, ids):
     return out
 
 
+def happening_events(game, T, site):
+    """(happening_of, happening_of_pack): a happening's events are its (story_events: an Oceanic one's prizes too, The Great
+    Flood's "The Great Flooding" events), and so is what a pack holding one happening alone holds (the Fey Invasion's
+    scripts, Toll of Seasons'): {event: happening} and {pack: happening}, Happenings.json's happenings, found by the
+    happening's Name (a copy the site doesn't list is its card's too: Toll of Seasons' manager, the Fey Invasion's pack).
+    Shared with heroskills.py and heroitems.py (2026-12-26), which named a happening by its events' names until then"""
+    happenings = {plain(h['name']).lower(): h for h in json.load(open(os.path.join(site, 'Data', 'GEN', 'Happenings.json'), encoding='utf-8-sig'))['happenings']}
+    happening_of, keys_of_pack = {}, collections.defaultdict(set)
+    for rid in game.of_class('TScriptedWorldCrisisResource'):
+        h = happenings.get(plain(wm_text(T, rid, 'Name')).lower())
+        if not h: continue
+        keys_of_pack[game.pack[rid]].add(h['key'])
+        for ev in story_events(game, rid, schedule(game, rid), follow=h['group'] == 'Oceanic'): happening_of.setdefault(ev, h)
+    keyed = {h['key']: h for h in happenings.values()}
+    return happening_of, {p: keyed[next(iter(ks))] for p, ks in keys_of_pack.items() if len(ks) == 1}
+
+
 class Sources:
     """who gives a player property"""
     def __init__(self, game, T, site, props):
@@ -276,19 +293,7 @@ class Sources:
         read = lambda *p: json.load(open(os.path.join(site, *p), encoding='utf-8-sig'))
         self.tomes = {hexid(t['resid']): t for t in read('Data', 'EN', 'Tomes.json')}
         self.wonders = {w['name'].lower(): w for w in read('Data', 'GEN', 'AncientWonders.json')['wonders']}
-        self.happenings = {plain(h['name']).lower(): h for h in read('Data', 'GEN', 'Happenings.json')['happenings']}
-        # a happening's events are its (story_events: an Oceanic one's prizes too, The Great Flood's "The Great Flooding"
-        # events), and so is what a pack holding one happening alone holds (the Fey Invasion's scripts, Toll of Seasons'):
-        # Happenings.json's, by the happening's Name (a copy the site doesn't list is its card's too: Toll of Seasons'
-        # manager, the Fey Invasion's pack)
-        self.happening_of, keys_of_pack = {}, collections.defaultdict(set)
-        for rid in game.of_class('TScriptedWorldCrisisResource'):
-            h = self.happenings.get(plain(wm_text(T, rid, 'Name')).lower())
-            if not h: continue
-            keys_of_pack[game.pack[rid]].add(h['key'])
-            for ev in story_events(game, rid, schedule(game, rid), follow=h['group'] == 'Oceanic'): self.happening_of.setdefault(ev, h)
-        keyed = {h['key']: h for h in self.happenings.values()}
-        self.happening_of_pack = {p: keyed[next(iter(ks))] for p, ks in keys_of_pack.items() if len(ks) == 1}
+        self.happening_of, self.happening_of_pack = happening_events(game, T, site)
         # a tome's kind by its Tags (tomes.tome_kind): Pact, General, Culture
         from tomes import tome_kind    # here: it imports this module
         self.tome_kind = {t['id']: tome_kind(set(tags(fields(game.node(rid)).get('Tags')))) for rid, t in self.tomes.items() if rid in game.raw}

@@ -44,6 +44,7 @@ import argparse, collections, datetime, json, os, re, struct, sys
 import aow4diff, alltexts, stale, tooltips
 from ancientwonders import text_of
 from citytree import Game, fields, refs, value, hexid, msgid
+from freecities import dwelling_cores, set_house
 from heroskills import Named
 from spells import holders
 
@@ -65,16 +66,35 @@ def strings(node):
 class Givers(Named):
     def __init__(self, game, T, site):
         super().__init__(game, T, site)
-        self.held = {}
-        # a dwelling's name in the game, by the word its resources' names use (the Pirate Dwelling is the Free Captain)
-        self.dwellings = {}
-        for rid in game.of_class('TCityR'):
-            m = re.match(r'(Crystal|Umbral|Bond of Free Captains) Dwelling', game.name(rid))
-            if m: self.dwellings[{'Bond of Free Captains': 'Pirate'}.get(m.group(1), m.group(1))] = self.text(rid) or m.group(0)
+        # the dwellings, as freecities.py finds them (a map structure definition's city core and house): a dwelling is its
+        # city core's Screen Name (the Pirate Dwelling's is the Free Captain); until 2026-12-26 found by the words its
+        # resources' names use ("Crystal Dwelling", "Bond of Free Captains Dwelling")
+        self.cores = dwelling_cores(game)
+        self.city_of_house = {h: c for t, n, h, c in self.cores}
+        self.dwelling_cities = set(self.city_of_house.values())
+        # a culture's own action: the culture whose giver (a TFactionPropertyGiver of Type Culture) gives a side property
+        # the action requires (Prospect Province needs Industrious Culture - Player Property ID); was its Culture_ pack
+        self.culture_givers = [r for r in game.of_class('TFactionPropertyGiver') if value(fields(game.node(r)).get('Type')) == 'Culture']
 
-    def dwelling(self, name):
-        m = re.search(r'(Crystal|Umbral|Pirate) Dwelling', name)
-        return {'kind': 'Dwelling', 'name': self.dwellings.get(m.group(1), m.group(0))} if m else None
+    def dwelling(self, city):
+        return {'kind': 'Dwelling', 'name': self.text(city)} if city in self.dwelling_cities else None
+
+    def trade_dwelling(self, option):
+        """a House Trade option's dwelling: the house whose House Trade Settings hold it, or the house of the upgrade set
+        whose upgrade holds it (a Pirate Dwelling personality's Bottled Ship), as freecities.py reads them"""
+        game, cities = self.game, set()
+        for u in self.holders([option])[option]:
+            for x in [u] + sorted(self.holders([u])[u]):
+                if game.cls(x) == 'THouseR': cities.add(self.city_of_house.get(x))
+                elif game.cls(x) == 'THouseUpgradeSetSettings': cities.add(self.city_of_house.get(set_house(game, self.cores, x)))
+        cities.discard(None)
+        return self.dwelling(sorted(cities)[0]) if len(cities) == 1 else None
+
+    def culture_of_action(self, rid):
+        """the culture a culture's action is, by the side properties its Requirements name"""
+        needs = {i for n, i in alltexts.all_refs(fields(self.game.node(rid)).get('Requirements')) if i in self.game.raw}
+        names = sorted({self.text(g) for g in self.culture_givers if needs & {i for n, i in alltexts.all_refs(self.game.node(g))}} - {None})
+        return names[0] if len(names) == 1 else None
 
     def holders(self, ids):
         """what holds each id; a small id can turn up in a resource's numbers, so its decoded links must have it"""
@@ -87,15 +107,13 @@ class Givers(Named):
         return {i: self.held[i] for i in ids}
 
     def story(self, rid):
-        """a story event's reward as a source; None for a story realm's"""
+        """a story event's reward as a source (a quest's by Named.quest_of, its quest's name; until 2026-12-26 "Quest" in
+        the event's name); None for a story realm's"""
         game = self.game
-        name = game.name(rid)
         if self.story_realm(rid): return None
         if game.cls(rid) == 'TStoryEventAdditionalButtonResource':
             return {'kind': 'Event', 'name': 'Event'}
-        src = super().source(rid)
-        if src and src['kind'] == 'Event' and re.search(r'Quest', name): return {'kind': 'Quest', 'name': 'Quest'}
-        return src
+        return super().source(rid)
 
     def source(self, rid):
         """what a resource giving an item, or the reward set or loot holding it, is, as a source; None for what gives none"""
@@ -103,13 +121,14 @@ class Givers(Named):
         cls, name = game.cls(rid), game.name(rid)
         if cls in NAMERS: return self.story(rid)
         if cls == 'TStructureR':
-            if name.startswith('Shop_'): return {'kind': 'Shop', 'name': self.text(rid) or name[5:]}
+            # a shop's stock (Named.shop_groups: a structure with a shop part); until 2026-12-26 its name's "Shop_"
+            if rid in self.shops: return {'kind': 'Shop', 'name': self.text(rid) or name}
             return LOOT
-        if cls == 'TCityR': return self.dwelling(name)
+        if cls == 'TCityR': return self.dwelling(rid)
         if cls == 'TProspectSectorOperationR':
-            culture = re.search(r'Culture_(\w+)', game.pack[rid])
-            return {'kind': 'Culture Action', 'name': (self.text(rid) or name) + (' (' + culture.group(1) + ')' if culture else '')}
-        if cls == 'TScriptedWorldCrisisResource': return {'kind': 'World Crisis', 'name': self.text(rid) or name.split(' - ')[0]}
+            culture = self.culture_of_action(rid)
+            return {'kind': 'Culture Action', 'name': (self.text(rid) or name) + (' (' + culture + ')' if culture else '')}
+        if cls == 'TScriptedWorldCrisisResource': return {'kind': 'World Crisis', 'name': self.text(rid) or name}
         if cls in ('TPickupR', 'TSectorBaseR', 'TAdventureSet', 'TSideRewardProperty'): return LOOT
         return None
 
@@ -192,21 +211,24 @@ def build(game, T, site):
                 if by & {'TLordTypeTemplate', 'THeroMainType', 'TPropertyUnlockSettings'}: add([rid], {'kind': 'Starting Loadout', 'name': 'Starting loadout'})
                 elif 'TPlayerEmpireItem' in by: add([rid], {'kind': 'Starting Loadout', 'name': 'Pantheon'})
             elif cls == 'TFactionPropertyGiver':
-                if value(fields(game.node(u)).get('Type')) in (None, 'Culture') or 'Culture' in name:
-                    add([rid], {'kind': 'Culture Default', 'name': G.text(u) or name.split(' - ')[0]})
+                # a culture's giver, by its Type (was "Culture" in its name too, which adds none)
+                if value(fields(game.node(u)).get('Type')) == 'Culture':
+                    add([rid], {'kind': 'Culture Default', 'name': G.text(u) or name})
             elif cls == 'THeroMainType':
-                add([rid], {'kind': 'Ruler Default', 'name': G.text(u) or name.split(' - ')[-1]})
+                add([rid], {'kind': 'Ruler Default', 'name': G.text(u) or name})
             elif cls == 'TFactionMount':
                 for x in G.holders([u])[u]:
                     xc = game.cls(x)
-                    if xc == 'TFactionPropertyGiver': add([rid], {'kind': 'Faction Mount', 'name': (G.text(x) or game.name(x).split(' - ')[0]) + ' form'})
+                    if xc == 'TFactionPropertyGiver': add([rid], {'kind': 'Faction Mount', 'name': (G.text(x) or game.name(x)) + ' form'})
                     elif xc == 'TRaceTrait': add([rid], {'kind': 'Faction Mount', 'name': G.text(x) or game.name(x)})
                     elif xc == 'TPlayerEmpireItem': add([rid], {'kind': 'Faction Mount', 'name': 'Pantheon'})
             elif cls == 'THeroEquipmentShopItem':
-                shops = {G.text(x) or game.name(x) for x in G.holders([u])[u] if game.cls(x) == 'TStructureR'}
-                for s in shops or {name.split(' - ')[0]}: add([rid], {'kind': 'Shop', 'name': s})
+                # the shop selling its group (Named.shop); none for the Beast Wrangler's Tier 1 mounts, a group no shop
+                # sells. Until 2026-12-26 a shop was what held the item, and else its name's first words ("Beast Wrangler")
+                shop = G.shop(u)
+                if shop: add([rid], shop)
             elif cls == 'THouseTradeHeroEquipmentOptionR':
-                add([rid], G.dwelling(name) or {'kind': 'Dwelling', 'name': 'Dwelling'})
+                add([rid], G.trade_dwelling(u) or {'kind': 'Dwelling', 'name': 'Dwelling'})
             elif cls in NAMERS or cls == 'TScriptedWorldCrisisResource':
                 add([rid], G.source(u))
             elif cls not in ('TTriggerR', 'TLordDefinition'):
@@ -239,8 +261,8 @@ def forge(game, T, G, site, items, unknown):
             if u in upgrade_of: infusions[upgrade_of[u]] = {'kind': 'Pantheon', 'name': G.text(rid) or game.name(rid)}
         for n, t in refs(f.get('Item Forge Template')):
             if t not in game.raw: continue
-            origin = G.text(rid) or game.name(rid).split(' - ')[0]
-            name = alltexts.plain_name(text_of(T, t, 'Screen Name Link')) or game.name(t).split(' - ')[0]
+            origin = G.text(rid) or game.name(rid)
+            name = alltexts.plain_name(text_of(T, t, 'Screen Name Link')) or game.name(t)
             ups = [u for n, u in refs(fields(game.node(t)).get('Locked Upgrades'))]
             # the item of the origin's loadout that has the blueprint's name (the Tyrant Knight's is the Tyrant's Shield,
             # not its Feudal Longsword)

@@ -6,8 +6,9 @@ if one is given; and which skills of the dump no player can get.
 Writes Data/GEN/HeroSkillSources.json:
 
     skills    {skill id: [{kind, name}]}: what gives a skill that no skill tree holds and that isn't a signature or an
-              affinity skill. kind: Ascension, Secret Spell, Training Camp, Ruler Background, Ancient Wonder,
-              Cosmic Happening, Oceanic Happening, Quest, Event, Hero, Infusion, Signature, Ruler
+              affinity skill. kind: Ascension, Secret Spell, Shop, Ruler Background, Ancient Wonder,
+              Cosmic Happening, Oceanic Happening, Quest (with hero: a hero quest's), Event, Hero, Infusion, Signature,
+              Ruler
     left_out  [{id, name, group, why}]: the dump's skills no player can get, which the old Skill List showed
     texts     {skill resid: text}: a signature skill's own text where the dump gives it none, and the game's text of a
               skill whose dump text has lost a number (signature_texts)
@@ -35,7 +36,8 @@ import argparse, collections, datetime, json, os, re, sys
 import aow4diff, alltexts, tooltips
 from ancientwonders import text_of, adventure_categories, adventure_category, site_events, story_events
 from citytree import Game, fields, msgid, hexid, refs, value
-from spells import holders, unit_has, GENERAL_TRAIT_TEXT
+from spells import holders, unit_has, happening_events, GENERAL_TRAIT_TEXT
+from tomes import bonus_trait_kinds
 
 # what holds a skill without giving it: another skill (an old tree's prerequisite), an effect
 NOT_GIVERS = {'THeroSkill', 'TFXResource'}
@@ -52,6 +54,32 @@ def plain(s): return re.sub(r'<[^>]+>', '', s or '').strip()
 # holds, which the game picks at play by its tag). Of those only the umbral Ruins' gives anything a hero has, an item
 # (Castle Ruins); no game field ties them to a wonder (checked 2026-12-26)
 SITE_EVENT = re.compile(r'Exploration Site Event - T\d - \s*(.+?):\s*(.+?)(?:\s*#\d+)?\s+-\s')
+
+
+def event_title(T, game, rid):
+    """a story event's title, its Text [Title] as the game writes it ("Pack Runner")"""
+    title = fields(game.node(rid)).get('Text [Title]')
+    mid = msgid(fields(title).get('DEFAULT')) if title and title[0] == 'o' else None
+    return alltexts.plain_name(T.T.get(mid, '')) if mid else ''
+
+
+def shop_groups(game):
+    """{item group id: {structure}}: the shops, each structure whose shop part (an entry of its Entries) lists the shop item
+    groups it sells (Shop Item Groups: the Training Camp's TRAINING_CAMP_SKILLS_ACTIVE...), a shop item being in the
+    group its Group ID names. The Beast Wrangler sells BEAST_WRANGLER_HERO_MOUNTS_T2 and _T3; no shop sells _T1, the 14
+    mounts of its "Tier 1 Mount" items (Giant Beetle, Grizzly Bear...), with the mod or without, nor does anything else
+    name that group (checked 2026-12-26)"""
+    out = collections.defaultdict(set)
+    def walk(node, rid):
+        if node[0] == 'o':
+            for label, o, v in node[2]:
+                if label == 'Shop Item Groups' and v[0] == 'l':
+                    for g in v[1]: out[value(g)].add(rid)
+                else: walk(v, rid)
+        elif node[0] == 'l':
+            for x in node[1]: walk(x, rid)
+    for rid in game.of_class('TStructureR'): walk(game.node(rid), rid)
+    return dict(out)
 
 
 class Named:
@@ -81,6 +109,45 @@ class Named:
             for n, s in refs(fields(game.node(cat)).get('Sets')):
                 if s in game.raw:
                     for e in story_events(game, s, events): self.event_wonders[e].add(name)
+        # what the rest of a source is, from the game's links (2026-12-26, the maintainer: "Yes, do all three"; were the
+        # resources' names: "Secret Spell", "Ascended ", "Minor Happening (Cosmic|Oceanic) - <name> - ", "Hero Quest",
+        # "Primal Subculture Quest", "Ysariel", "Shop_", the dwellings' and the Culture_ packs' words in heroitems.py):
+        # a happening's events (spells.happening_events, as the Spells pages' sources);
+        self.happening_of, self.happening_of_pack = happening_events(game, T, site)
+        # an Ascension or a Secret Spell, by what its filter names (tomes.bonus_trait_kinds);
+        self.bonus_kind = bonus_trait_kinds(game)
+        # a quest's events: those a quest links, a quest being a resource with an Intro event (TQuestResource, a hero's
+        # THeroQuestResource, a Free City's THouseQuestResource, TCityQuestResource...), named by its Intro event's
+        # title, the only name the game gives it (its own Name is empty; prophecies.py names a Vision so), or no name
+        # where the title is filled in in play ("Into the <<G:den,EventStackLeader>>", "Retrieving the {EventArtifact}")
+        self.quest_of = {}
+        classes = {}
+        for r in game.raw: classes.setdefault(game.cls(r), r)
+        quests = sorted(c for c, r in classes.items() if game.node(r) and game.node(r)[0] == 'o' and 'Intro event' in fields(game.node(r)))
+        for cls in sorted(quests, key=lambda c: c != 'THeroQuestResource'):
+            for q in game.of_class(cls):
+                f = fields(game.node(q))
+                title = next((t for n, e in refs(f.get('Intro event')) for t in [event_title(self.T, game, e)] if t), '')
+                if re.search(r'[{<]', title): title = ''
+                for n, e in alltexts.all_refs(game.node(q)):
+                    if e in game.raw and game.cls(e) == 'TStoryEventResource':
+                        self.quest_of.setdefault(e, {'kind': 'Quest', 'name': title, 'hero': cls == 'THeroQuestResource'})
+        # a shop: a structure whose shop part lists the item groups it sells (Shop Item Groups), a shop item's Group ID
+        self.shop_groups = shop_groups(game)
+        self.shops = {s for ss in self.shop_groups.values() for s in ss}
+        self.held = {}
+
+    def holders(self, ids):
+        new = sorted({i for i in ids if i not in self.held})
+        if new:
+            found = holders(self.game, new)
+            for i in new: self.held[i] = found.get(i, set())
+        return {i: self.held[i] for i in ids}
+
+    def shop(self, item):
+        """a shop item's shop as a source, None for an item in a group no shop sells"""
+        shops = sorted(self.shop_groups.get(value(fields(self.game.node(item)).get('Group ID')), ()))
+        return {'kind': 'Shop', 'name': self.text(shops[0])} if shops else None
 
     def wonder(self, site):
         """the wonder an exploration site's events are of: by its name, else by its stories' titles"""
@@ -106,26 +173,28 @@ class Named:
         game = self.game
         cls, name = game.cls(rid), game.name(rid)
         if cls == 'TPlayerEmpireHeroBonusTrait':
-            if 'Secret Spell' in name: return {'kind': 'Secret Spell', 'name': name.split(' - ')[0].strip()}
-            return {'kind': 'Ascension', 'name': re.sub(r'^Ascended ', '', name.split(' - ')[0].strip())}
-        if cls == 'THeroSkillShopItem': return {'kind': 'Training Camp', 'name': 'Training Camp'}
+            # its Name as the game shows it: "Ascension: Paladin", "Secret Spell: Fanfare of Mercy"
+            kind = self.bonus_kind.get(rid)
+            return {'kind': kind, 'name': self.text(rid) or name} if kind else None
+        if cls == 'THeroSkillShopItem': return self.shop(rid)
         if cls == 'TLoadoutLordPerk':
-            if 'Ysariel' in name: return None
-            return {'kind': 'Ruler Background', 'name': self.text(rid) or name.split(' - ')[0].strip()}
+            # a loadout a ruler type or its background unlocks offer (the Staff of Necromancy's template), as heroitems.py
+            # counts a starting loadout; not one a premade ruler alone has (Ysariel's)
+            by = {game.cls(x) for x in self.holders([rid])[rid]}
+            if not by & {'TLordTypeTemplate', 'THeroMainType', 'TPropertyUnlockSettings', 'TPlayerEmpireItem'}: return None
+            return {'kind': 'Ruler Background', 'name': self.text(rid) or name}
         if cls == 'TStoryEventResource':
             if self.story_realm(rid): return None
             if self.event_wonders.get(rid): return {'kind': 'Ancient Wonder', 'name': ' or '.join(sorted(self.event_wonders[rid]))}
             m = re.match(r'Exploration Site Event - T\d - \s*(.+?):', name)
             if m: return {'kind': 'Ancient Wonder', 'name': self.wonder(m.group(1))}
-            m = re.match(r'Minor Happening \((Cosmic|Oceanic)\) - (.+?) - ', name)
-            if m: return {'kind': m.group(1) + ' Happening', 'name': m.group(2).strip()}
-            m = re.match(r'(Primal Subculture Quest)', name)
-            if m: return {'kind': 'Quest', 'name': 'Primal Communion quest'}
-            if name.startswith('Hero Quest'): return {'kind': 'Quest', 'name': 'Hero quest'}
+            h = self.happening_of.get(rid) or self.happening_of_pack.get(game.pack[rid])
+            if h: return {'kind': ('Oceanic' if h['group'] == 'Oceanic' else 'Cosmic') + ' Happening', 'name': plain(h['name'])}
+            if rid in self.quest_of: return dict(self.quest_of[rid])
             return {'kind': 'Event', 'name': 'Event'}
         if cls == 'THeroUnitR': return {'kind': 'Hero', 'name': self.text(rid) or name}
         if cls == 'TEquipmentUpgradeR': return {'kind': 'Infusion', 'name': self.text(rid) or name}
-        if cls == 'TSignatureHeroSkill': return {'kind': 'Signature', 'name': name.split(' - ')[-1].strip()}
+        if cls == 'TSignatureHeroSkill': return {'kind': 'Signature', 'name': self.text(rid) or name}
         if cls in ('TShopItem', 'TLordDefinition'): return {'kind': 'Ruler', 'name': self.text(rid) or name}
         return None
 
@@ -244,7 +313,8 @@ def hero_trees(game, T):
         else: by = [('Ruler', kinds[kind_of_type[t]][1], t) for t in trees_of_type if tree in trees_of_type[t]]
         for s in skills: owners[s] += by
     trees = {}
-    for s, by in owners.items():
+    # in id order (a tree's skills are a set, whose order changes from one run to the next)
+    for s, by in sorted(owners.items(), key=lambda kv: int(kv[0], 16)):
         held = sorted({(k, n) for k, n, t in by})
         if len(held) > 1: print('  %s: in the trees of %s; the site shows the first' % (game.name(s), held))
         kind, owner = held[0]
