@@ -9,11 +9,19 @@ Writes Data/GEN/HeroSkillSources.json:
               affinity skill. kind: Ascension, Secret Spell, Training Camp, Ruler Background, Ancient Wonder,
               Cosmic Happening, Oceanic Happening, Quest, Event, Hero, Infusion, Signature, Ruler
     left_out  [{id, name, group, why}]: the dump's skills no player can get, which the old Skill List showed
-    texts     {skill resid: text}: a signature skill's own text where the dump gives it none (signature_texts)
+    texts     {skill resid: text}: a signature skill's own text where the dump gives it none, and the game's text of a
+              skill whose dump text has lost a number (signature_texts)
     unlocked_by  {skill resid: [{text} or {skill}]}: what a hero needs before the game offers a signature skill
               (unlock_requirements)
     ambition_rewards  {reward name: text}: an ambition's reward trait whose text is the game's general "Unit has:",
               which the dump gives alone, with what the trait gives listed under it (ambition_rewards)
+    classes   [{name, icon}]: the hero classes in the game's order, icon their text icon's tag (hero_trees)
+    rulers    [{name, types}]: the kinds of ruler in the game's order, each with its ruler types' names (hero_trees)
+    trees     {skill resid: {kind, name, type}}: the skills a class's (kind Class) or a ruler's tree (Ruler) holds, type
+              the ruler type when its kind's types have trees of their own (hero_trees)
+    affinity  [skill resid]: the skills the empire's affinity offers every hero (affinity_skills)
+    signature {skill resid: affinities}: a signature skill's affinities, "Astral" or "Astral/Chaos" (signature_affinities)
+    governors [{name, type, levels}]: the governors a ruler type gives, the others being heroes' (ruler_governors)
 
 The dump's skills (Data/EN/HeroSkills.json) are in a class's or ruler's skill tree (a THeroSkillTreeR holds them), signature
 skills (offered by the hero's property), affinity skills (offered by the empire's affinity: nothing holds their id), or
@@ -38,7 +46,11 @@ TREE = 'THeroSkillTreeR'
 def plain(s): return re.sub(r'<[^>]+>', '', s or '').strip()
 
 
-# an exploration site's event: the site's name in the game's files (not always the wonder's: Broken Tower), its story's
+# an exploration site's event: the site's name in the game's files (not always the wonder's: Broken Tower), its story's.
+# Only for an event no wonder's adventure sets hold (event_wonders below ties the others as the game does): in this build
+# Archon Observatory's Adventure 4 and the Eldritch Realms' umbral Ruins and Tower ("Castle Ruins - Gloom": a set nothing
+# holds, which the game picks at play by its tag). Of those only the umbral Ruins' gives anything a hero has, an item
+# (Castle Ruins); no game field ties them to a wonder (checked 2026-12-26)
 SITE_EVENT = re.compile(r'Exploration Site Event - T\d - \s*(.+?):\s*(.+?)(?:\s*#\d+)?\s+-\s')
 
 
@@ -122,6 +134,7 @@ def build(game, T, site):
     skills = json.load(open(os.path.join(site, 'Data', 'EN', 'HeroSkills.json'), encoding='utf-8-sig'))
     held = holders(game, [hexid(s['resid']) for s in skills])
     named = Named(game, T, site)
+    affinity = set(affinity_skills(game))
     sources, left_out = {}, []
     for s in skills:
         rid = hexid(s['resid'])
@@ -130,7 +143,7 @@ def build(game, T, site):
         if not s['name'].strip():
             out('No name')
             continue
-        if s['type'] == 'signature' or s.get('group_name') == 'Affinity Hero Skill Group': continue
+        if s['type'] == 'signature' or str(s['resid']) in affinity: continue
         if any(game.cls(u) == TREE for u in by): continue
         found = {}
         for u in by:
@@ -148,26 +161,165 @@ def build(game, T, site):
     return sources, left_out
 
 
-def signature_texts(game, T, site):
+# a number the dump's text has lost: a % with no number before it ("revived with % of its total Hit Points"), a + or - with
+# none after it ("+ Retaliation Attack"), a radius of no size ("a -hex radius")
+LOST_VALUE = re.compile(r'(?<![\d}])%|(?<![\w}])[+-](?=\s|<)|(?<!\d)-hex\b')
+
+
+def signature_texts(game, T, site, left_out):
     """{resid: text} of the signature skills the dump gives no text, only their ability, that have one of their own: the
     text the game shows when one is offered, before what it unlocks. The ability tells less: Elder of Shadow's says only
     "Whenever a unit is slain, this unit heals for 10 Temporary Hit Points", its own text the +20 Hit Points, +1 Defense and
     +1 Resistance too; a Giant King's rune's says nothing of its Mana upkeep. Each skill's text is filled in with its own
     values, as the runes share theirs: Reflecting Rune adds 10 Mana in the first slot, 20 in the third. Keyed by resid, as
     the dump's ids are not all unique. As the game shows it, slips included: Paragon of Materium's links the Materium
-    Dedication's text (+1 Defense, which Initiate, Adept and Master give), not its own (+1 Retaliation Attack)"""
+    Dedication's text (+1 Defense, which Initiate, Adept and Master give), not its own (+1 Retaliation Attack).
+    And the text of a skill the site shows whose dump text has lost a number (LOST_VALUE), filled in by the game as it
+    shows it: Raise Undead's "revived with 60% of its total Hit Points", the Staff of Necromancy's ruler background
+    skill (2026-12-26, the maintainer: "fix Raise Undead"), where the dump has "with %"; not when the game's own text
+    lacks it too"""
     skills = json.load(open(os.path.join(site, 'Data', 'EN', 'HeroSkills.json'), encoding='utf-8-sig'))
+    out_ids = {s['id'] for s in left_out}
     out = {}
     for s in skills:
-        if s['type'] != 'signature' or s.get('description'): continue
+        lost = s['id'] not in out_ids and LOST_VALUE.search(plain(s.get('description')))
+        if not lost and (s['type'] != 'signature' or s.get('description')): continue
         rid = hexid(s['resid'])
         if rid not in game.raw: continue
-        # a value only from the skill's own resources, as the game fills it: Paragon of Materium's "+ Defense"
-        T.reach_only = True
+        # a signature skill's value only from its own resources, as the game fills it: Paragon of Materium's "+ Defense";
+        # a lost number from wherever the game finds it (Raise Undead's 60% is its ability's, which the skill gives)
+        T.reach_only = not lost
         try: text = text_of(T, rid, 'Screen Description')
         finally: T.reach_only = False
-        if plain(text): out[str(s['resid'])] = text
+        if plain(text) and not (lost and LOST_VALUE.search(plain(text))): out[str(s['resid'])] = text
     return out
+
+
+def plain_link(s):
+    """a text's words, without its icons and link markup: "Astral" of "<arcana></arcana> [hyperlink,...]Astral[/hyperlink]\""""
+    return re.sub(r'\[/?hyperlink[^\]]*\]', '', plain(s)).strip()
+
+
+def hero_trees(game, T):
+    """(classes, rulers, trees): the hero classes, each its skill tree's, in the game's order; the kinds of ruler, each
+    with its ruler types, in the game's order; and {skill resid: {kind, name, type}} of the skills a class's or ruler's
+    tree holds (2026-12-26, the maintainer: "replace them all with game data"; the site had them typed in).
+    A class is a THeroArchetype with a Hero Skill Tree that stands for no other (no Real Archetype Link: the old dragon
+    and Eldritch archetypes do), by its Display Order (Warrior, Defender, Ranger; Elementalist, Ritualist, Warlock;
+    Battlesaint, Death Knight, Spellblade), named and iconed as its Screen Name ("<classWarrior></classWarrior> Warrior").
+    A kind of ruler is a THeroMainTypeCategory (Champion, Wizard King, Dragon Lord, Eldritch Sovereign, Giant King,
+    Elder Vampire, by its DisplayOrder), its types the THeroMainTypes of its Category Name that the Faction Creator shows
+    (not the Usurper Lord's); a type's Hero Skill Trees (a ruler's and a hero's) are its kind's. A skill of one type's
+    trees, when its kind's types have trees of their own (the Giant Kings' clans), has that type: Fire Giant King"""
+    def order(rid, field):
+        return int(value(fields(game.node(rid)).get(field)) or 0)
+    classes, class_of_tree = [], {}
+    for rid in sorted(game.of_class('THeroArchetype'), key=lambda r: order(r, 'Display Order')):
+        f = fields(game.node(rid))
+        tree = refs(f.get('Hero Skill Tree'))
+        if not tree or refs(f.get('Real Archetype Link')): continue
+        text = alltexts.plain_name(text_of(T, rid, 'Screen Name'))
+        m = re.match(r'\s*<(\w+)></\1>\s*(.+)', text)
+        classes.append({'name': (m.group(2) if m else plain(text)).strip(), 'icon': m.group(1) if m else None})
+        class_of_tree[tree[0][1]] = classes[-1]['name']
+    kinds = {}
+    for rid in game.of_class('THeroMainTypeCategory'):
+        f = fields(game.node(rid))
+        kinds[value(f.get('Category Name'))] = (order(rid, 'DisplayOrder'), alltexts.plain_name(text_of(T, rid, 'ScreenNameLink')))
+    types, trees_of_type, kind_of_type = collections.defaultdict(list), {}, {}
+    for rid in sorted(game.of_class('THeroMainType'), key=lambda r: (order(r, 'Display order'), r)):
+        f = fields(game.node(rid))
+        kind = value(f.get('Category Name'))
+        if value(f.get('Display in Faction Creation')) == 'false' or kind not in kinds: continue
+        types[kind].append(rid)
+        kind_of_type[rid] = kind
+        trees_of_type[rid] = frozenset(t for k in ('Hero Skill Tree', 'Hero Skill Tree (Non Ruler)') for n, t in refs(f.get(k)))
+    name = lambda rid: alltexts.plain_name(text_of(T, rid, 'Screen Name'))
+    rulers = [{'name': kinds[k][1], 'types': [name(t) for t in ts]} for k, ts in sorted(types.items(), key=lambda kv: kinds[kv[0]])]
+    owners = collections.defaultdict(list)
+    for tree in game.of_class('THeroSkillTreeR'):
+        nodes = fields(game.node(tree)).get('Nodes')
+        skills = {i for node in (nodes[1] if nodes and nodes[0] == 'l' else []) for n, i in refs(fields(node).get('GetSkillLink'))}
+        if tree in class_of_tree: by = [('Class', class_of_tree[tree], None)]
+        else: by = [('Ruler', kinds[kind_of_type[t]][1], t) for t in trees_of_type if tree in trees_of_type[t]]
+        for s in skills: owners[s] += by
+    trees = {}
+    for s, by in owners.items():
+        held = sorted({(k, n) for k, n, t in by})
+        if len(held) > 1: print('  %s: in the trees of %s; the site shows the first' % (game.name(s), held))
+        kind, owner = held[0]
+        entry = {'kind': kind, 'name': owner}
+        its = {t for k, n, t in by if t and (k, n) == held[0]}
+        if len(its) == 1:
+            t = next(iter(its))
+            if len({trees_of_type[o] for o in types[kind_of_type[t]]}) > 1: entry['type'] = name(t)
+        trees[str(int(s, 16))] = entry
+    return classes, rulers, trees
+
+
+def affinity_skills(game):
+    """the resids of the skills every hero is offered by the empire's affinity: those of the Default Skill Groups of the
+    game's hero settings (THeroGlobalSettings: the Affinity Hero Skill Group), by their Group Link"""
+    groups = {g for r in game.of_class('THeroGlobalSettings') for n, g in refs(fields(game.node(r)).get('Default Skill Groups'))}
+    return sorted(str(int(s, 16)) for s in game.of_class('THeroSkill') if {g for n, g in refs(fields(game.node(s)).get('Group Link'))} & groups)
+
+
+def signature_affinities(game, T):
+    """{skill resid: "Astral"}: the affinities of a signature skill's Hero Property (its Hero Property Link, a
+    THeroAttributeProperty: Astral Property; Astral/Chaos Property, two), each by its own short link's words, joined by
+    "/" ("Astral/Chaos"); was the property's name in the dump less " Property\""""
+    out = {}
+    for s in game.of_class('TSignatureHeroSkill'):
+        prop = refs(fields(game.node(s)).get('Hero Property Link'))
+        if not prop or prop[0][1] not in game.raw: continue
+        affinities = fields(game.node(prop[0][1])).get('Affinities')
+        names = [plain_link(text_of(T, a, 'Hyperlink - Short')) for v in (affinities[1] if affinities and affinities[0] == 'l' else [])
+                 for n, a in refs(fields(v).get('Attribute')) if a in game.raw]
+        if names: out[str(int(s, 16))] = '/'.join(names)
+    return out
+
+
+def letters(s):
+    """a text's letters alone, to tell texts apart that the dump and the game write with other markup and numbers"""
+    return re.sub(r'[^a-z]', '', re.sub(r'\[[^\]]*\]|<[^>]*>', '', (s or '').lower()))
+
+
+def node_text(T, rid, link):
+    """the text of a text link inside a resource's field (a governor's level), filled in as text_of fills a field's, its
+    plurals as the game writes them ("<<m:City Structure>>": City Structures)"""
+    mid = msgid(link) if link else None
+    if not mid or mid not in T.T: return ''
+    found = tooltips.links(link)
+    vals = {k: v for k, v in found[0][2] if v not in (None, '')} if found else {}
+    return alltexts.many(re.sub(r'<<c:(.*?)>>', r'\1', T.fill(T.T[mid], vals, mid, (rid,)) or ''))
+
+
+def ruler_governors(game, T):
+    """[{name, type, levels}]: the governors a ruler is, those a ruler type's template gives (a TLordTypeTemplate's Hero
+    Traits: Champion, Wizard King, Dragon Lord, Eldritch Sovereign, the Giant Kings' and the Elder Vampire's; the
+    others a hero has); was a list of their ids on the site. A governor is a THeroTraitProperty of Category Governance.
+    type: the ruler type whose template gives it, when another of its kind's types has a governor of the same name (a
+    Giant King's for each clan). levels: its levels' texts' letters, '|'-joined, which tell the dump's copies apart (the
+    dump has the four Giant King Governors, named alike, with no id of their own)"""
+    from spells import holders
+    govs = [r for r in game.of_class('THeroTraitProperty') if value(fields(game.node(r)).get('Category')) == 'Governance']
+    held = holders(game, govs)
+    type_of_template = {}
+    for rid in game.of_class('THeroMainType'):
+        for n, t in refs(fields(game.node(rid)).get('Lord Type Template')): type_of_template[t] = rid
+    out = []
+    for g in govs:
+        templates = [u for u in held.get(g, ()) if game.cls(u) == 'TLordTypeTemplate']
+        if not templates: continue
+        entries = fields(fields(game.node(g)).get('Governor Level Settings') or ('o', '', [])).get('Entries')
+        levels = [letters(node_text(T, g, fields(e).get('Effect Description'))) for e in (entries[1] if entries else [])]
+        types = {type_of_template[t] for t in templates if t in type_of_template}
+        out.append({'name': alltexts.plain_name(text_of(T, g, 'Screen Name')), 'type': alltexts.plain_name(text_of(T, types.pop(), 'Screen Name')) if len(types) == 1 else None,
+                    'levels': '|'.join(l for l in levels if l)})
+    names = collections.Counter(g['name'] for g in out)
+    for g in out:
+        if names[g['name']] == 1: g['type'] = None
+    return sorted(out, key=lambda g: (g['name'], g['type'] or ''))
 
 
 def unlock_entries(node):
@@ -242,18 +394,24 @@ def main():
     texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
     T = alltexts.Texts(game, texts)
     sources, left_out = build(game, T, site)
-    own_texts = signature_texts(game, T, site)
+    own_texts = signature_texts(game, T, site, left_out)
     unlocked_by = unlock_requirements(game, T, site)
     rewards = ambition_rewards(game, T, site)
+    classes, rulers, trees = hero_trees(game, T)
+    governors = ruler_governors(game, T)
     out = os.path.join(site, 'Data', 'GEN', 'HeroSkillSources.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
                    'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'skills': sources, 'left_out': left_out,
-                   'texts': own_texts, 'unlocked_by': unlocked_by, 'ambition_rewards': rewards},
+                   'texts': own_texts, 'unlocked_by': unlocked_by, 'ambition_rewards': rewards, 'classes': classes,
+                   'rulers': rulers, 'trees': trees, 'affinity': affinity_skills(game), 'signature': signature_affinities(game, T),
+                   'governors': governors},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
-    print('%d skills outside the trees given by something, %d left out, %d signature skills\' own texts, %d with an unlock'
-          ' requirement, %d ambition rewards\' texts -> %s' % (len(sources), len(left_out), len(own_texts), len(unlocked_by), len(rewards), out))
+    print('%d skills outside the trees given by something, %d left out, %d own texts, %d with an unlock requirement, %d'
+          ' ambition rewards\' texts, %d classes, %d kinds of ruler, %d tree skills, %d ruler governors -> %s' % (
+              len(sources), len(left_out), len(own_texts), len(unlocked_by), len(rewards), len(classes), len(rulers), len(trees),
+              len(governors), out))
 
 
 if __name__ == '__main__':

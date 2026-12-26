@@ -22,6 +22,8 @@ Writes Data/GEN/HeroItemSources.json:
                Blueprint         it comes only locked on a Pantheon blueprint, never on another item (on: [{name, item, type,
                                  origin}]: the blueprint's name, its item in the dump, its Item Forge type, the hero origin)
                None              nothing unlocks it: the forge never offers it
+    forge_types     {type id: {category, order}}: an Item Forge type's category in the forge, the game's (forge_kinds)
+    infusion_types  {upgrade id: Damage, Ability or Passive}: an Item Forge upgrade's kind, the game's (forge_kinds)
 
 A Pantheon hero origin (a TPlayerEmpireItem) names its Item Forge Template, a TLordPlayerHeroItemForgeTemplateR: the forge
 offers it as a blueprint, its Item Forge type and the upgrades on it locked ("Unlocks the X blueprint in the Item Forge", its
@@ -41,11 +43,12 @@ import argparse, collections, datetime, json, os, re, struct, sys
 
 import aow4diff, alltexts, stale, tooltips
 from ancientwonders import text_of
-from citytree import Game, fields, refs, value, hexid
+from citytree import Game, fields, refs, value, hexid, msgid
 from heroskills import Named
 from spells import holders
 
-# the general rewards' categories, by their names
+# the general rewards' categories, by their names: no field of a TEquipmentCategory or of what holds it marks them
+# (looked for 2026-12-26, when the site's other name rules gave way to the game's fields)
 GENERAL = re.compile(r'^(SMALL|MEDIUM|LARGE|ANY)_')
 # what holds an id without giving it: an effect, an item's Item Forge type, a unit's look, the AI's random races
 NOT_GIVERS = {'TFXResource', 'TEquipmentTypeR', 'TBaseUnitR', 'TRaceGenerateSettingsR', 'TUseableEquipmentResource',
@@ -257,6 +260,48 @@ def forge(game, T, G, site, items, unknown):
     return dict(sorted(infusions.items())), blueprints
 
 
+def forge_kinds(game, T, site):
+    """(forge_types, infusion_types) of the dump's Item Forge types and upgrades (2026-12-26, the maintainer: "replace
+    them all with game data"; the site had the kinds of item typed in, by tag patterns, with names of its own).
+    forge_types {type id: {category, order}}: the forge's category of an item type, as the game sorts the forge's items:
+    the Sort Category (a TEquipmentSortingCategoryDefinition) of the type's base item (its Base Resource Link), by its
+    name (One Handed, Shield, Two Handed, Polearm, Light Ranged, Heavy Ranged, Magical Orb, Grimoire, Staff, Magic Strike
+    Weapons, Other Weapons, Dragon Claw, Eldritch Relic, Giant Weapons, Head, Torso, Legs, Ring, Wand, Trinket); the sort
+    categories of one name are one (Helmet, Visor and Crown are Head). order: [the category's Display Order, the lowest of
+    its name's, and the type's own].
+    infusion_types {upgrade id: kind}: an upgrade's Type, the game's three kinds of infusion: Damage (DamageChannel: it
+    changes the damage the item deals), Ability, Passive"""
+    def read(name): return json.load(open(os.path.join(site, 'Data', 'EN', name), encoding='utf-8-sig'))
+    def order(rid): return int(value(fields(game.node(rid)).get('Display Order')) or 0)
+    category, lowest = {}, {}
+    for rid in game.of_class('TEquipmentSortingCategoryDefinition'):
+        mid = msgid(fields(fields(game.node(rid)).get('Name') or ('o', '', [])).get('Localized String'))
+        name = plain(T.T.get(mid, '')) if mid else ''
+        if not name: continue
+        category[rid] = name
+        lowest[name] = min(lowest.get(name, order(rid)), order(rid))
+    types = {}
+    for t in read('ItemForgeTypes.json'):
+        rid = hexid(t['resid'])
+        if rid not in game.raw: continue
+        base = refs(fields(game.node(rid)).get('Base Resource Link'))
+        sort = refs(fields(game.node(base[0][1])).get('Sort Category')) if base and base[0][1] in game.raw else []
+        name = category.get(sort[0][1]) if sort else None
+        if name: types[t['id']] = {'category': name, 'order': [lowest[name], order(rid)]}
+        else: print('  Item Forge type %s: no sort category' % t['id'])
+    kinds = {'DamageChannel': 'Damage', 'Ability': 'Ability', 'Passive': 'Passive'}
+    infusion_types = {}
+    for u in read('ItemForgeUpgrades.json'):
+        rid = hexid(u['resid'])
+        kind = value(fields(game.node(rid)).get('Type')) if rid in game.raw else None
+        if kind in kinds: infusion_types[u['id']] = kinds[kind]
+        else: print('  Item Forge upgrade %s: a kind the site has no tab for (%s)' % (u['id'], kind))
+    return dict(sorted(types.items())), dict(sorted(infusion_types.items()))
+
+
+def plain(s): return re.sub(r'<[^>]+>', '', s or '').strip()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--site', help='the website\'s folder (default: "site" in config.json)')
@@ -272,13 +317,14 @@ def main():
     texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
     T = alltexts.Texts(game, texts)
     items, unsourced, infusions, unknown = build(game, T, site)
+    forge_types, infusion_types = forge_kinds(game, T, site)
     if args.verbose:
         for k, n in sorted(unknown.items()): print('  not a source:', k)
     out = os.path.join(site, 'Data', 'GEN', 'HeroItemSources.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
                    'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'items': items, 'unsourced': unsourced,
-                   'infusions': infusions}, f, indent=1, ensure_ascii=False)
+                   'infusions': infusions, 'forge_types': forge_types, 'infusion_types': infusion_types}, f, indent=1, ensure_ascii=False)
         f.write('\n')
     kinds = collections.Counter(v['kind'] for v in infusions.values())
     print('%d items with a source, %d with none; infusions: %d Pantheon, %d on a blueprint only, %d never offered -> %s' % (
