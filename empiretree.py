@@ -12,7 +12,7 @@ Global Settings name):
 - the side of its path each skill is on, left or right as one walks the path away from the tree's middle (a node's
   Position against its path's direction there): the page runs each path down, so a skill on the walker's left is on the
   page's right, as the game's General skills, whose path runs down, are on the right of it
-- the skills each is mutually exclusive with (the game's tooltip: "Mutually exclusive with:"): its requirements of the
+- the skills each is mutually exclusive with (the game's tooltip: "Incompatible skills:"): its requirements of the
   second kind (the schema names it after a diplomacy enum: "Relation Value"), whose Empire Progression Skills always
   name its partner on the same tier, both ways; a requirement of the first kind is its affinity
 - the experience each tier needs (the Global Settings' XP Per Tier: 15 for tier 1, ... 600 for tier 11)
