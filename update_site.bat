@@ -27,7 +27,9 @@ where py >nul 2>nul && set PY=py -3
 %PY% statuseffects.py || goto failed
 %PY% inplay.py || goto failed
 %PY% builderlookup.py || goto failed
-rem the page of what the mod changes: it needs a second dump, made with the mod off (changes\update.py says how)
+rem the date at the top of the site
+%PY% sitedate.py || goto failed
+rem last, as it can stop: the page of what the mod changes: it needs a second dump, made with the mod off (changes\update.py says how)
 %PY% changes\update.py || goto failed
 echo.
 echo Done: look over the changes in the website's folder before committing them.
