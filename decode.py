@@ -250,6 +250,8 @@ class Decoder:
         if set(d) == {2} and len(d[2]) == 8 and (tn.endswith('LightLink') or S.isa(T, 'TELightResourceLink')):
             ident = idhex(d[2])
             return ('r', self.names.get(ident, ident), ident)
+        values = self.value_list(tn, d)
+        if values is not None: return values
         if set(d) <= {19, 20, 21, 22, 23, 24} and (20 in d or 22 in d):
             return self.link(d)
         if any(f > 0xffff and self.is_scope(f) for f in d) or any(f in self.cls[c]['f'] for c in self.chain_tables(T) for f in d):
@@ -410,6 +412,8 @@ class Decoder:
             return self.items(dict(try_record(d[1]) or []))
         if keys == [30]:
             return self.guess(d[30])
+        values = self.value_list(None, d)
+        if values is not None: return values
         # a resource reference
         if set(d) <= {19, 20, 21, 22, 23, 24} and (20 in d or 22 in d) and (23 in d or 20 in d):
             return self.link(d)
@@ -465,6 +469,27 @@ class Decoder:
             if 2 not in t or rtext(t[2]) is None: return None
             names.append(rtext(t[2]))
         return ('t', tuple(sorted(names)))
+
+    # The engine's lists of plain values: {22: their count, 23: the values, one after the other}. A resource link has the
+    # same field ids, an 8-byte id in 22 and its name in 23, so these read as a link to "?" until 2026-12-27: the Empire
+    # Tree's paths (TEVectorList2, the points each path runs through), its XP Per Tier (0, 15, 40, ... 600). A list whose
+    # class the schema gives is read as that class says; one it doesn't give, only when it is plain 4-byte integers.
+    VALUE_LISTS = {'TEIntList': ('i', 1), 'TEFloatList': ('f', 1), 'TEVectorList2': ('f', 2), 'TEVectorList3': ('f', 3)}
+
+    def value_list(self, tn, d):
+        if set(d) != {22, 23} or len(d[22]) != 4: return None
+        n = struct.unpack('<I', d[22])[0]
+        b = bytes(d[23])
+        if not n: return None
+        kind, per = self.VALUE_LISTS.get(tn, (None, 0)) if tn else ('i', 1)
+        if not kind or len(b) != 4 * per * n: return None
+        if kind == 'i':
+            ints = struct.unpack('<%di' % n, b)
+            if not tn and (rtext(b) is not None or any(abs(v) >= 1 << 24 for v in ints)): return None
+            return ('l', [('v', str(v)) for v in ints])
+        words = [f32(b[i:i + 4]) for i in range(0, len(b), 4)]
+        if per == 1: return ('l', [('v', w) for w in words])
+        return ('l', [('v', '(' + ', '.join(words[i:i + per]) + ')') for i in range(0, len(words), per)])
 
     def link(self, d):
         name = rtext(d.get(23)) if 23 in d else None
