@@ -8,8 +8,8 @@ and the newest of these is used. A game update needs a new one: with an older du
 What the dumps lack comes from the game's files and the mod's as players have it, Steam's Workshop copy; --acp reads another, to see edits not released yet.
 --page-only skips game_extras.py, which reads the rest from the game's files and the mod's (over a minute): for changes to the page itself."""
 import argparse, glob, os, subprocess, sys
-HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); sys.path[:0] = [TOOLS, HERE]
-import aow4diff, empiretree
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); sys.path.insert(0, TOOLS)
+import aow4diff
 
 ap = argparse.ArgumentParser(); ap.add_argument('--vanilla'); ap.add_argument('--acp'); ap.add_argument('--page-only', action='store_true'); args = ap.parse_args()
 cfg, made = aow4diff.load_config(), lambda d: os.path.getmtime(d + '/Units.json')
@@ -21,10 +21,6 @@ print('without the mod:', vanilla, flush=True)
 if not args.vanilla and made(vanilla) < os.path.getmtime(cfg['game'] + '/AOW4.exe'):
     sys.exit('The game was updated after that dump, so the changes page is left as it was. Make a new dump without the mod (switch the mod off, run DUMPALL,\n'
              f'move the files into a folder "Vanilla <date>" in {dumps}), then run this again.')
-live = args.acp or empiretree.live_mod(cfg)
-if made(cfg['site'] + '/Data/EN') > os.path.getmtime(live):
-    print('Note: the website\'s dump is newer than the released mod in Steam\'s Workshop folder. The page takes some values from each, so edits that aren\'t\n'
-          'released yet show in part. Once the release is out and Steam has downloaded it, run "python changes/update.py" again.', flush=True)
 for step in ([] if args.page_only else [['game_extras.py', vanilla, *([os.path.abspath(args.acp)] if args.acp else [])]]) + [['build.py', '--vanilla', vanilla]]:
     done = subprocess.run([sys.executable, '-X', 'utf8', f'{HERE}/{step[0]}', *step[1:]])
     if done.returncode: sys.exit(done.returncode)

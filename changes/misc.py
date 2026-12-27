@@ -257,7 +257,7 @@ def build(games, T, warn=print):
 
 if __name__ == '__main__':
     import aow4diff, tooltips, empiretree
-    cfg = aow4diff.load_config(); acp = empiretree.live_mod(cfg)
+    cfg = aow4diff.load_config(); acp = aow4diff.live_mod(cfg)
     games = {'V': Game(cfg, None), 'M': Game(cfg, acp)}
     for g in games.values(): g.cfg = cfg
     T = {s: alltexts.Texts(games[s], tooltips.load_texts(cfg['game'], os.path.dirname(acp) if s == 'M' else '')) for s in games}

@@ -15,7 +15,7 @@
   cache/forge.json       the Item Forge's infusions, their points, materials and items (forge.py)
   cache/misc.json        the rows of the World Map and Mechanics tabs (misc.py)
   cache/radius.json      {spell resid: radius} for a text whose radius the dump leaves out ("a -hex radius")
-The mod is its .acp in Steam's Workshop folder, the version players have (empiretree.live_mod), or the one given.
+The mod is its .acp in Steam's Workshop folder, the version players have (aow4diff.live_mod), or the one given.
 
   python -X utf8 game_extras.py "<folder of a DUMPALL without the mod>" ["<mod.acp>"]    after a game update or a change of the mod"""
 import json, os, sys, shutil, tempfile
@@ -27,7 +27,7 @@ from citytree import value, snake
 from spells import resources, unit_upgrades
 van = sys.argv[1]
 cfg = aow4diff.load_config()
-ACP = sys.argv[2] if len(sys.argv) > 2 else empiretree.live_mod(cfg)
+ACP = sys.argv[2] if len(sys.argv) > 2 else aow4diff.live_mod(cfg)
 print('the mod:', ACP, flush=True)
 acp_dir = os.path.dirname(ACP)
 AP = {"'None'": 0, "'One'": 1, "'All'": 3}

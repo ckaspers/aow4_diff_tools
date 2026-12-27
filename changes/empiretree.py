@@ -4,7 +4,7 @@
    same: [skill]}               the mod words it otherwise, its effect is the same
 
   python -X utf8 empiretree.py "<folder of a DUMPALL without the mod>"    that file alone, in some seconds"""
-import glob, json, os, re, sys
+import json, os, re, sys
 if __name__ == '__main__':
     HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); sys.path.insert(0, TOOLS); os.chdir(TOOLS)
 import aow4diff, traits
@@ -18,11 +18,6 @@ percent = lambda n: [v for x in (fields(fields(n).get('Screen Description')).get
                      for v in [value(fields(x).get('value'))] if re.search(r'\d', v or '')]
 effect = lambda g, r: sorted(x for x in traits.leaves(g.node(r)) if not x[0].startswith('/Cost Data'))    # its cost stands in a column of its own
 
-def live_mod(cfg):
-    """The mod's .acp as players have it: Steam's Workshop copy, so that an edit not released yet isn't listed. Without one, that in the Mods folder"""
-    acp = aow4diff.mod_acps(cfg)[0]    # Steam's folders: steamapps/common/<game>, steamapps/workshop/content/<game's number>/<item's>
-    live = glob.glob(glob.escape(os.path.dirname(os.path.dirname(cfg['game']))) + '/workshop/content/1669000/*/' + glob.escape(os.path.basename(acp)))
-    return live[0] if live else acp
 def beneath(game, r, back, others):
     """What a skill leads to: its links, the data of its dynamic groups, and what looks for a property of its (Utopian Society's is a mere marker)"""
     seen, todo = {r}, [(r, 0)]
@@ -68,7 +63,7 @@ def build(games, texts, dumps, warn=print):
 
 if __name__ == '__main__':
     import tooltips
-    cfg = aow4diff.load_config(); acp = live_mod(cfg)
+    cfg = aow4diff.load_config(); acp = aow4diff.live_mod(cfg)
     dump = lambda d: json.load(open(d + '/EmpireProgression.json', encoding='utf-8-sig'))
     found = build({'V': Game(cfg, None), 'M': Game(cfg, acp)}, {'V': tooltips.load_texts(cfg['game'], ''), 'M': tooltips.load_texts(cfg['game'], os.path.dirname(acp))},
                   {'V': dump(sys.argv[1]), 'M': dump(cfg['site'] + '/Data/EN')})

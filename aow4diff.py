@@ -12,7 +12,7 @@ after-update: refreshes schema_db.json when ResourceED.exe changed, writes the u
 Paths come from config.json next to this script (written on first run; edit it if a path is wrong).
 Only the Python standard library is needed, except extract_schema.py (capstone or objdump).
 """
-import argparse, datetime, hashlib, json, os, re, shutil, struct, sys, time
+import argparse, datetime, glob, hashlib, json, os, re, shutil, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from aow4lib import parse_record, try_record, rtext, Schema
@@ -619,6 +619,16 @@ def mod_acps(cfg):
             if os.path.isdir(sub):
                 out += [os.path.join(sub, f) for f in sorted(os.listdir(sub)) if f.lower().endswith('.acp')]
     return out
+
+def live_mod(cfg):
+    """The mod as its players have it, for the website: Steam's Workshop copy of the first mod in the Mods folder, never that folder's own, which may
+    hold edits not released yet (the maintainer, 2026-12-27: "let's ensure the website always reads the Workshop copy"). None without a mod"""
+    acps = mod_acps(cfg)
+    if not acps: return None
+    items = os.path.join(os.path.dirname(os.path.dirname(cfg['game'])), 'workshop', 'content', '1669000')    # beside steamapps/common; the game's number
+    live = glob.glob(os.path.join(glob.escape(items), '*', glob.escape(os.path.basename(acps[0]))))
+    if not live: sys.exit('"%s" is not in Steam\'s Workshop folder, %s\nThe website shows the mod as released: subscribe to it in Steam, or give another copy with --acp.' % (os.path.basename(acps[0]), items))
+    return max(live, key=os.path.getmtime)
 
 def schema_matches(cfg):
     exe = os.path.join(cfg['game'], 'ResourceED.exe')

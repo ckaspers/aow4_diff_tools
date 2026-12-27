@@ -41,6 +41,12 @@ from the code: the file formats, the editor's meaning of things, and decisions a
 ResourceED.exe, needed to run; the maintainer decided that is fine). The web version serves the
 committed copy, so a rebuilt schema reaches it only once it is committed and pushed.
 
+## The website shows the released mod
+
+Every step of `update_site.bat` reads the mod from Steam's Workshop folder (`aow4diff.live_mod`; the maintainer, 2026-12-27: "let's ensure the website always
+reads the Workshop copy"), never from the Mods folder, whose edits may not be released. Without the Workshop copy it stops; `--acp` reads another, to preview.
+The mod reports (`aow4diff.py mod`, `modcompare.py`) are of the Mods folder's copy, the one being worked on. The dump is made after the release.
+
 ## Hand-kept lists
 
 What the website shows comes from the game with the mod (these tools, or the dump), not from lists kept by hand. The
@@ -407,7 +413,7 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
 - `changes/` (2026-12-27): the website's `HTML/Changes.html`, everything the mod changes next to the game without it, laid out as the maintainer's
   former spreadsheet. `update.py` (update_site.bat's last step) finds the newest dump without the mod (`JSONDump/Vanilla*`), refuses one older than AOW4.exe
   (Triumph's changes would show as the mod's), then runs `game_extras.py` (what the dumps lack, from the game without and with the mod, into `changes/cache/`,
-  git-ignored; the mod as released, Steam's Workshop copy, `empiretree.live_mod`, the maintainer's word, so edits not released yet stay out, unless `--acp` names another; some 85 s; it calls traits, empiretree, heroes, governance, structures, shops, forge and misc.py) and `build.py` (5 s; the rows, and `template.html`
+  git-ignored; the mod as released; some 85 s; it calls traits, empiretree, heroes, governance, structures, shops, forge and misc.py) and `build.py` (5 s; the rows, and `template.html`
   into the page). The spreadsheet's sections, row order, tome colours and line breaks are in the website's `Server/changes_order.json`, there because they hold
   the game's texts; what it lacks finds its own place. To check an update, compare `changes/cache/built.json` before and after. A few sentences are written by
   hand, their numbers read from the game: `HIDDEN` and `HIDDEN_ABILITIES` (game_extras.py), the Visions (traits.py), rows of misc.py.

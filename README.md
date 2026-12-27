@@ -253,7 +253,7 @@ Beside it, `StructurePredictions.json` holds what the dump leaves out of structu
 and the units that structures (`units`, by resid), society traits (`traits`) and hero skills (`skills`) let cities draft.
 
 Run it after copying a new DUMPALL dump into the site. Give the site's folder with `--site`, or set
-`"site"` in `config.json`. It reads the first mod in your Mods folder on top of the game; `--acp`
+`"site"` in `config.json`. It reads the mod as released on top of the game (Steam's Workshop copy of the first mod in your Mods folder), as every step of `update_site.bat` does; `--acp`
 picks another, `--no-mod` reads the game alone.
 
 ## Magic materials for a website

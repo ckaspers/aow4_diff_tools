@@ -320,7 +320,7 @@ def numbers(v):
 def game_with_mod():
     from citytree import Game
     cfg = aow4diff.load_config()
-    return Game(cfg, (aow4diff.mod_acps(cfg) or [None])[0])
+    return Game(cfg, aow4diff.live_mod(cfg))
 
 
 def decal(game, libs, settings, f):

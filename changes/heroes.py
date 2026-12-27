@@ -249,7 +249,7 @@ def told_of(games, vals):
 
 if __name__ == '__main__':
     import aow4diff, tooltips
-    cfg = aow4diff.load_config(); acp = empiretree.live_mod(cfg)
+    cfg = aow4diff.load_config(); acp = aow4diff.live_mod(cfg)
     games = {'V': Game(cfg, None), 'M': Game(cfg, acp)}
     found = with_dumps(games, {'V': tooltips.load_texts(cfg['game'], ''), 'M': tooltips.load_texts(cfg['game'], os.path.dirname(acp))},
                        {'V': sys.argv[1], 'M': cfg['site'] + '/Data/EN'})

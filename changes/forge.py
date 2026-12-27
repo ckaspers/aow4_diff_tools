@@ -60,7 +60,7 @@ def build(games, dumps, site, warn=print):
 
 if __name__ == '__main__':
     import aow4diff
-    cfg = aow4diff.load_config(); acp = empiretree.live_mod(cfg); print('the mod:', acp)
+    cfg = aow4diff.load_config(); acp = aow4diff.live_mod(cfg); print('the mod:', acp)
     found = build({'V': Game(cfg, None), 'M': Game(cfg, acp)}, {'V': sys.argv[1], 'M': cfg['site'] + '/Data/EN'}, cfg['site'])
     json.dump(found, open(HERE + '/cache/forge.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
     print(len(found), 'infusions,', sum(any(x[k]['V'] != x[k]['M'] for k in ('on', 'points', 'needs', 'fits')) for x in found.values()), 'differ')

@@ -113,13 +113,13 @@ def atlas_names(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--site', help='the website\'s folder (default: "site" in config.json)')
-    ap.add_argument('--acp', help='the mod (default: the first .acp in the Mods folder)')
+    ap.add_argument('--acp', help='the mod (default: as released, the copy in the Steam Workshop folder)')
     ap.add_argument('--no-mod', action='store_true', help='read the game alone')
     args = ap.parse_args()
     cfg = aow4diff.load_config()
     site = args.site or cfg.get('site')
     if not site: sys.exit('which website? pass --site or set "site" in config.json')
-    acp = None if args.no_mod else args.acp or (aow4diff.mod_acps(cfg) or [None])[0]
+    acp = None if args.no_mod else args.acp or aow4diff.live_mod(cfg)
     game = Game(cfg, acp)
     T = alltexts.Texts(game, tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else ''))
     text = lambda rid, field: alltexts.site_markup(T.link_text(rid, field) or '').replace('\0', '<eventColor>{').replace('\1', '}</eventColor>')

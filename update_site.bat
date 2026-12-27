@@ -1,6 +1,6 @@
 @echo off
 rem After a new DUMPALL dump is copied into the website: its texts, unit categories, city tree, magic materials, ancient wonders, world map sites, spells, the tomes' units, the tomes' casting points, kinds, cultures, skill icons and Ascensions, Architect attacks, units' figures, upkeep and medals, the free cities' upgrade sets, the Archon Prophecy's Visions, unit enchantments, hero skills' and items' sources, status effects and what of the abilities no player meets, from the
-rem live game with the mod; and the share links' lookup lists, from the dump. In this order: alltexts.py leaves the abilities abilities.py writes out of the concept
+rem live game with the mod as released (Steam's Workshop copy: aow4diff.live_mod); and the share links' lookup lists, from the dump. In this order: alltexts.py leaves the abilities abilities.py writes out of the concept
 rem tooltips.
 cd /d "%~dp0"
 set PY=python

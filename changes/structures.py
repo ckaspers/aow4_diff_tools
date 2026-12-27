@@ -115,7 +115,7 @@ def with_dumps(games, texts, folders, links_path, T=None):
 
 if __name__ == '__main__':
     import aow4diff, tooltips
-    cfg = aow4diff.load_config(); acp = empiretree.live_mod(cfg); print('the mod:', acp)
+    cfg = aow4diff.load_config(); acp = aow4diff.live_mod(cfg); print('the mod:', acp)
     games = {'V': Game(cfg, None), 'M': Game(cfg, acp)}
     for g in games.values(): g.cfg = cfg
     found = with_dumps(games, {'V': tooltips.load_texts(cfg['game'], ''), 'M': tooltips.load_texts(cfg['game'], os.path.dirname(acp))},
