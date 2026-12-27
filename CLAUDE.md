@@ -404,6 +404,13 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   after `{amount}`. A link the game ever asks the plural of (`COUNTED`: Turn, Hit Point, Unit...) takes the form
   of the number before it ("1 Turn", "3 Turns"); not after a tier ("Tier 1 Units") nor when it describes the noun
   after it ("a 3 Turn cooldown", "3 Tentacle units"). Gold, Fire Damage and the like are never counted.
+- `changes/` (2026-12-27): the website's `HTML/Changes.html`, everything the mod changes next to the game without it, laid out as the maintainer's
+  former spreadsheet. `update.py` (update_site.bat's last step) finds the newest dump without the mod (`JSONDump/Vanilla*`), refuses one older than AOW4.exe
+  (Triumph's changes would show as the mod's), then runs `game_extras.py` (what the dumps lack, from the game without and with the mod, into `changes/cache/`,
+  git-ignored; the mod as released, Steam's Workshop copy, `empiretree.live_mod`, the maintainer's word, so edits not released yet stay out, unless `--acp` names another; some 85 s; it calls traits, empiretree, heroes, governance, structures, shops, forge and misc.py) and `build.py` (5 s; the rows, and `template.html`
+  into the page). The spreadsheet's sections, row order, tome colours and line breaks are in the website's `Server/changes_order.json`, there because they hold
+  the game's texts; what it lacks finds its own place. To check an update, compare `changes/cache/built.json` before and after. A few sentences are written by
+  hand, their numbers read from the game: `HIDDEN` and `HIDDEN_ABILITIES` (game_extras.py), the Visions (traits.py), rows of misc.py.
 - `template.html` the viewer; the report data is injected as JSON at `__DATA__`. Mod-report
   sections: Not merged, Tooltip keys, Possibly old content, Deleted, No target, Layout-only,
   Repeated, Overrides.
