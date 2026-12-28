@@ -248,24 +248,36 @@ def amounts(text):
 
 def holders(game, ids):
     """for each id, the resources holding it, found in their raw data: all of it in one buffer, searched for each id's
-    high half (few differ) with the low half checked, as an id's two halves are written low first"""
-    rids = list(game.raw)
-    starts, at = [], 0
-    for rid in rids:
-        starts.append(at)
-        at += len(game.raw[rid])
-    data = b''.join(game.raw[rid] for rid in rids)
-    by_high = collections.defaultdict(dict)
-    for i in ids: by_high[struct.pack('<I', int(i[:8], 16))][struct.pack('<I', int(i[8:], 16))] = i
-    out = collections.defaultdict(set)
-    for high, lows in by_high.items():
-        at = data.find(high, 4)
+    high half (few differ) with the low half checked, as an id's two halves are written low first. A high half is searched
+    for once, for all the game's resources that have it; an id that is none of them each time it is asked for"""
+    if not hasattr(game, 'held'):
+        rids, starts, at = list(game.raw), [], 0
+        for rid in rids:
+            starts.append(at)
+            at += len(game.raw[rid])
+        lows = collections.defaultdict(dict)
+        for i in rids: lows[i[:8]][struct.pack('<I', int(i[8:], 16))] = i
+        game.held = rids, starts, b''.join(game.raw[rid] for rid in rids), lows, {}
+    rids, starts, data, known, found = game.held
+
+    def search(high, lows):
+        out, key = collections.defaultdict(set), struct.pack('<I', int(high, 16))
+        at = data.find(key, 4)
         while at != -1:
             i = lows.get(data[at - 4:at])
             if i:
                 rid = rids[bisect.bisect_right(starts, at - 4) - 1]
                 if rid != i: out[i].add(rid)
-            at = data.find(high, at + 1)
+            at = data.find(key, at + 1)
+        return out
+
+    out, others = collections.defaultdict(set), collections.defaultdict(dict)
+    for i in ids:
+        if i not in game.raw: others[i[:8]][struct.pack('<I', int(i[8:], 16))] = i
+        else:
+            if i[:8] not in found: found[i[:8]] = search(i[:8], known[i[:8]])
+            if i in found[i[:8]]: out[i] = set(found[i[:8]][i])
+    for high, lows in others.items(): out.update(search(high, lows))
     return out
 
 
