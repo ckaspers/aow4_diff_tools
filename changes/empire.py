@@ -3,7 +3,7 @@
    hidden: {skill: sentence}    changes the skill's text doesn't tell, with the values of both sides
    same: [skill]}               the mod words it otherwise, its effect is the same
 
-  python -X utf8 empiretree.py "<folder of a DUMPALL without the mod>"    that file alone, in some seconds"""
+  python -X utf8 empire.py "<folder of a DUMPALL without the mod>"    that file alone, in some seconds"""
 import json, os, re, sys
 if __name__ == '__main__':
     HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); sys.path.insert(0, TOOLS); os.chdir(TOOLS)

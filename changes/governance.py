@@ -8,7 +8,7 @@ An ambition no hero is offered (Necromancer, Martyr) is left out.
 import json, os, re, sys
 if __name__ == '__main__':
     HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); sys.path[:0] = [TOOLS, HERE]; os.chdir(TOOLS)
-import traits, empiretree
+import traits, empire
 import alltexts, heroskills
 from affinityattacks import Game, fields, refs, hexid
 from ancientwonders import text_of
@@ -68,7 +68,7 @@ def build(games, T, dumps, warn=print):
     # what no text tells
     V, M = games['V'], games['M']
     texts = {s: {**{(n, k): plain(t) for _, n, l in out['governors'][s] for k, t in enumerate(l)}, **{(n, a['type']): plain(str([a['text'], a['renown'], a['rewards']])) for n, l in out['ambitions'][s] for a in l}} for s in 'VM'}
-    changed = lambda q: q not in ELSEWHERE and (q not in V.raw or V.raw[q] != M.raw[q] and empiretree.effect(V, q) != empiretree.effect(M, q))
+    changed = lambda q: q not in ELSEWHERE and (q not in V.raw or V.raw[q] != M.raw[q] and empire.effect(V, q) != empire.effect(M, q))
     colony = lambda e: {i for f in ('Colony Properties', 'Side Properties') for _, i in refs(fields(e).get(f))}
     first = lambda g, r, k: {i for _, i in refs(fields(g.node(r)).get('Governor Colony Properties'))} if not k else set()    # the first level's is the governor's own
     for n, l in levels['M'].items():
@@ -82,7 +82,7 @@ def build(games, T, dumps, warn=print):
     for (n, t), (i, _) in single['M'].items():
         if (n, t) not in texts['M']: continue
         for q in sorted(beneath(M, i)):
-            if changed(q) and (texts['V'][n, t] == texts['M'][n, t] or q == i and [x for x in empiretree.effect(M, q) if x not in empiretree.effect(V, q) and 'Reward Hero' not in x[0]]):
+            if changed(q) and (texts['V'][n, t] == texts['M'][n, t] or q == i and [x for x in empire.effect(M, q) if x not in empire.effect(V, q) and 'Reward Hero' not in x[0]]):
                 out['silent'].setdefault(f'{n} {t}', []).append(f'{q} {M.name(q)}')
     return out
 

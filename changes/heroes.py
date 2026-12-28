@@ -12,7 +12,7 @@ The dumps' texts, but where the mod was edited since its dump the mod itself: a 
 import collections, json, os, re, shutil, sys, tempfile
 if __name__ == '__main__':
     HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); sys.path.insert(0, TOOLS); os.chdir(TOOLS)
-import traits, empiretree
+import traits, empire
 import abilities, alltexts, heroskills
 from spells import holders
 from affinityattacks import Game, fields, refs, hexid
@@ -49,7 +49,7 @@ HIDDEN = [(r'Conjure Animated .*', {v: [(v, 'Action Points')] for l in WEAPONS.v
           (r'Kill Shot', [('0000048B000004DD', 'Reset Once Per Battle')], '(No longer refreshes Once per Battle abilities)')]
 ANIMALS = '000004C000000691', ('Polymorph', 'Reincarnate')    # the list of lists of the animals these two pick from
 # changed as a thing of its own, told of in its own tab or row: Sundered Defense's and Resistance's stacks, Vicious Killer, how long Eldritch Mind Control lasts
-ELSEWHERE = empiretree.ELSEWHERE | {'000003E1000013D2', '000003E3000049BF', '0000049700000F12'}
+ELSEWHERE = empire.ELSEWHERE | {'000003E1000013D2', '000003E3000049BF', '0000049700000F12'}
 
 plain = lambda s: re.sub(r'\W+', ' ', re.sub(r'\[/?hyperlink[^\]]*\]|<[^>]*>', '', s or '')).strip()
 def number(node, path):
@@ -172,7 +172,7 @@ def build(games, T, dumps, warn=print):
     for r in M.of_class('TUnitDynamicPropertyGroupData'):
         for _, i in refs(fields(M.node(r)).get('Dynamic Group Link')): back.setdefault(i, []).append(r)
     skills = {r for g in games.values() for c in ('THeroSkill', 'TSignatureHeroSkill') for r in g.of_class(c)}
-    skip = skills | ELSEWHERE; under = {k: empiretree.beneath(M, hexid(int(k)), back, skip) for k in names}
+    skip = skills | ELSEWHERE; under = {k: empire.beneath(M, hexid(int(k)), back, skip) for k in names}
     used = set()
     for n, vals, sentence in HIDDEN:
         at = [k for k in names if re.fullmatch(n, names[k])]
@@ -221,7 +221,7 @@ def build(games, T, dumps, warn=print):
     differs = {}
     for k, l in under.items():
         for q in l:
-            if q not in differs: differs[q] = q not in V.raw or V.raw[q] != M.raw[q] and empiretree.effect(V, q) != empiretree.effect(M, q)
+            if q not in differs: differs[q] = q not in V.raw or V.raw[q] != M.raw[q] and empire.effect(V, q) != empire.effect(M, q)
         found = [f'{q} {M.name(q)}' for q in sorted(l) if differs[q] and q not in used and q != hexid(int(k))]
         if found: out['silent'][k] = found
     return out

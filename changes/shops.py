@@ -7,7 +7,7 @@ The dump has none of it. An item in a group no shop lists is left out: the Beast
 import json, os, re, sys
 if __name__ == '__main__':
     HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); sys.path[:0] = [TOOLS, HERE]; os.chdir(TOOLS)
-import alltexts, empiretree, heroskills
+import alltexts, empire, heroskills
 from affinityattacks import Game, fields, refs
 from ancientwonders import text_of
 from citytree import value
@@ -23,7 +23,7 @@ def build(games, T, warn=print):
     plain = lambda s: ' '.join(re.sub(r'<[^>]*>|\[/?hyperlink[^\]]*\]', '', s or '').split())
     text = lambda s, r, k: plain(re.sub('\x00[^\x01]*\x01', '{}', alltexts.site_markup(heroskills.node_text(T[s], games[s], fields(games[s].node(r)).get(k))) or ''))
     cost = lambda g, r: [[int(float(value(fields(x)['Value']))), g.name(i)] for x in fields(fields(g.node(r))['Cost'])['Entries'][1] for _, i in refs(fields(x)['Resource'])]
-    rest = lambda g, r: sorted(x for x in empiretree.effect(g, r) if not x[0].startswith('/Cost/'))
+    rest = lambda g, r: sorted(x for x in empire.effect(g, r) if not x[0].startswith('/Cost/'))
     if sells['V'] != sells['M']: warn('  the shops sell other groups with the mod:', {k: (sells['V'].get(k), sells['M'].get(k)) for k in {*sells['V'], *sells['M']} if sells['V'].get(k) != sells['M'].get(k)})
     for r in {i for s in sells.values() for l in s.values() for i in l} | set(V.of_class('TShopItemGroup')):    # how long it stays, how many it offers
         if rest(V, r) != rest(M, r): warn('  a shop or its stock that differs beneath:', M.name(r))

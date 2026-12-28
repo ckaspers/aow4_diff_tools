@@ -7,7 +7,7 @@
   cache/hidden_abilities.json    {ability, as the dump's slugs begin: sentence}: the same for the units' abilities (HIDDEN_ABILITIES)
   cache/passives.json    [tag]: the unit properties only the mod has, whose texts the site's concept_tooltips.json holds
   cache/traits.json      the race traits' hidden changes and the Visions (traits.py)
-  cache/empire.json      the Empire Tree's skills and their hidden changes (empiretree.py)
+  cache/empire.json      the Empire Tree's skills and their hidden changes (empire.py)
   cache/heroes.json      the rulers' and heroes' skills and abilities, base stats and hidden changes (heroes.py)
   cache/governance.json  the governors and the ambitions (governance.py)
   cache/structures.json  what the dump lacks of the city structures, Special Province Improvements and siege projects (structures.py)
@@ -21,7 +21,7 @@ The mod is its .acp in Steam's Workshop folder, the version players have (aow4di
 import json, os, sys, shutil, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); sys.path.insert(0, TOOLS); os.chdir(TOOLS)
 import aow4diff, affinityattacks, tooltips, unitextras
-sys.path.append(HERE); import traits, empiretree, heroes, governance, structures, shops, forge, misc
+sys.path.append(HERE); import traits, empire, heroes, governance, structures, shops, forge, misc
 from affinityattacks import Game, hexid, fields, refs
 from citytree import value, snake
 from spells import resources, unit_upgrades
@@ -112,7 +112,7 @@ if os.path.exists(was):
     for n, x in json.load(open(was, encoding='utf-8')).items():
         if json.loads(json.dumps(behind[n])) != x: print('  the game changed this Vision, do traits.py\'s words still hold?', n)
 save('visions_behind', behind); save('traits', found)
-save('empire', empiretree.build(games, side_texts, {s: dump(s, 'EmpireProgression') for s in 'VM'}))
+save('empire', empire.build(games, side_texts, {s: dump(s, 'EmpireProgression') for s in 'VM'}))
 folders = {'V': van, 'M': cfg['site'] + '/Data/EN'}
 T = {s: heroes.alltexts.Texts(games[s], side_texts[s]) for s in 'VM'}    # some 20 seconds, once
 save('heroes', heroes.with_dumps(games, side_texts, folders, T))

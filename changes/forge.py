@@ -6,7 +6,7 @@ on: whether the forge has it. From the files, so of the newest copy of the mod; 
 import json, os, re, sys
 if __name__ == '__main__':
     HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); sys.path[:0] = [TOOLS, HERE]; os.chdir(TOOLS)
-import empiretree
+import empire
 from affinityattacks import Game, fields, refs
 from citytree import hexid, value
 
@@ -51,7 +51,7 @@ def build(games, dumps, site, warn=print):
         d = {s: (told[s][r]['point_cost'], sorted([y['num_required'], y['token_name']] for y in told[s][r].get('unlock_requirements', []))) for s in 'VM' if r in told[s]}
         if d['V'] != (x['points']['V'], sorted(x['needs']['V'])): warn('  an infusion the dump tells otherwise:', u['name'], d['V'], x['points']['V'], x['needs']['V'])
         if ('M' in d) != x['on']['M'] or 'M' in d and d['M'] != (x['points']['M'], sorted(x['needs']['M'])): warn('  an infusion changed since the mod\'s dump:', u['name'], d.get('M'), '->', x['on']['M'], x['points']['M'], x['needs']['M'])
-        rest = lambda s: [y for y in empiretree.effect(games[s], r) if not re.match(r'/(Unlock Requirements|TagFilterLink|Tags|Allow For LordPlayers)', y[0])]
+        rest = lambda s: [y for y in empire.effect(games[s], r) if not re.match(r'/(Unlock Requirements|TagFilterLink|Tags|Allow For LordPlayers)', y[0])]
         if rest('V') != rest('M'): warn('  an infusion that differs in more than its points, materials and items:', u['name'], *({*rest('V')} ^ {*rest('M')}))
         out[str(u['resid'])] = x
     new = [r for r in games['M'].of_class('TEquipmentUpgradeR') if r not in G.raw]

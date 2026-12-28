@@ -16,7 +16,7 @@ StructurePredictions.json (both citytree.py).
 import json, os, re, sys
 if __name__ == '__main__':
     HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); sys.path[:0] = [TOOLS, HERE]; os.chdir(TOOLS)
-import citytree, empiretree, heroskills, alltexts
+import citytree, empire, heroskills, alltexts
 from affinityattacks import Game, fields, refs, hexid
 from ancientwonders import text_of
 from citytree import value
@@ -76,9 +76,9 @@ def build(games, T, dumps, links, out_of_reach=(), warn=print):
         if newer: x['income'] = newer; print('  newer than the mod\'s dump:', M.name(r), newer)
         same = all(dump['V'][rid].get(k) == dump['M'][rid].get(k) for k in ('description', 'prediction_description', 'cost', 'boost_requirements')) and 'text' not in x
         if not same: continue
-        own = [y for y in empiretree.effect(M, r) if y not in empiretree.effect(V, r) and not y[0].startswith(('/Script', '/Help')) and y[0][1:] not in NEEDED
+        own = [y for y in empire.effect(M, r) if y not in empire.effect(V, r) and not y[0].startswith(('/Script', '/Help')) and y[0][1:] not in NEEDED
                and y[0] != '/RequiredHeroAttributeLevel' and y[1] not in halls]
-        under = [q for q in sorted(beneath(M, r, 3) - {r}) if q not in ELSEWHERE and not (newer and citytree.income(M, q)) and M.cls(q) != 'TStructureUpgradeR' and (q not in V.raw or V.raw[q] != M.raw[q] and empiretree.effect(V, q) != empiretree.effect(M, q))]
+        under = [q for q in sorted(beneath(M, r, 3) - {r}) if q not in ELSEWHERE and not (newer and citytree.income(M, q)) and M.cls(q) != 'TStructureUpgradeR' and (q not in V.raw or V.raw[q] != M.raw[q] and empire.effect(V, q) != empire.effect(M, q))]
         found = [' '.join(y) for y in own] + [f'{q} {M.name(q)}' for q in under]
         if found: x['silent'] = found
     odd = [M.name(hexid(k)) for k, x in out['structures'].items() if x.pop('odd', None)]
@@ -98,7 +98,7 @@ def siege(games, T, dumps, warn=print):
         if plain(files['V']) != plain(o['description']): warn('  the files give another description than the dump:', M.name(r))
         elif plain(files['M']) != plain(e['description']): x['text'] = files['M']; print('  newer than the mod\'s dump:', M.name(r))
         if 'text' not in x and all(o.get(k) == e.get(k) for k in ('description', 'cost', 'siege_health_damage')):
-            differs = [q for q in sorted(beneath(M, r, 8)) if q not in ELSEWHERE | SPELLS and (q not in V.raw or V.raw[q] != M.raw[q] and empiretree.effect(V, q) != empiretree.effect(M, q))]
+            differs = [q for q in sorted(beneath(M, r, 8)) if q not in ELSEWHERE | SPELLS and (q not in V.raw or V.raw[q] != M.raw[q] and empire.effect(V, q) != empire.effect(M, q))]
             if differs: x['silent'] = [f'{q} {M.name(q)}' for q in differs]
         if x: out[str(e['resid'])] = x
     return out

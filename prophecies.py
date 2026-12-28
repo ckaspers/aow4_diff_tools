@@ -11,8 +11,8 @@ Writes Data/GEN/Prophecies.json: {"vision_of_destiny_nature": {"name": "DLC@ARCH
 alone), "rewards": [{"text": msgid}, {"text": msgid, "html": "All cities gain
 <mana></mana> [hyperlink,GLOBAL.ManaConcept]Mana[/hyperlink] income equal to 50% of ..."}],
 "granted": [{"name": msgid, "description": msgid}], "military_aid": [name id]}}, keyed by the site's ids of the
-readings (FactionCreation.json's SubSociety entries: vision_of_<vision>_<affinity>). A text the event fills in with
-values of its own has them in "html", written as alltexts.py writes all.json's (whose one text for all readings has the
+readings (FactionCreation.json's SubSociety entries, which factions.py makes of these:
+vision_of_<vision>_<affinity>). A text the event fills in with values of its own has them in "html", written as alltexts.py writes all.json's (whose one text for all readings has the
 values most of its resources type in: "+20%" for the Materium Shrine of Fulfilled Promise, whose event says +50%); the
 others are all.json's, by their msgid. The site folder is --site, else config.json's "site"; the mod is --acp, else
 the first .acp in the Mods folder.
@@ -21,8 +21,7 @@ A reading is a quest one of the Visions' opening events starts (Prophecy Trait E
 Opening, of Promise, of Ruin; a button per affinity), its affinity the quest's icon's. Its name ("name") is the title of
 the quest's Intro event, the only name the game gives it (the quest's own Name is empty, its buttons say "Follow the
 golden branch towards the chanting."): Destiny of Nature, Desolations of Magic, Promise of Paradise (Order), Paradise,
-Lost (Nature), Foundations of Paradise (Materium). The site gives the readings of upstream's FactionCreation.json these
-names; upstream's own ("Visions of Destiny : Nature Affinity: Cultivators") are in no game text.
+Lost (Nature), Foundations of Paradise (Materium). factions.py names FactionCreation.json's readings by them.
 
 Start ("start", before "objectives"): the lines the reading's button and its quest's Intro event show, and those of the
 macros they run (TTriggerMacroAction, as "Core Action: Affinity Reward - Nature +1"), what the reading gives as it
@@ -205,9 +204,10 @@ def title_of(game, rid):
     return msgid(fields(title).get('DEFAULT')) if title else None
 
 
-def build(game, texts):
+def build(game, texts, T=None):
+    """(the readings by the site's ids, warnings); T: an alltexts.Texts of the same game, if there is one already"""
     out, warn = {}, []
-    filler = []
+    filler = [T] if T else []
 
     def html(mid, values, named=None):
         """the text filled in with these values ({"{Percentage}": "50"}, and named: {"{EventUnit.Name}": link}) and the
@@ -325,10 +325,6 @@ def main():
     acp = None if args.no_mod else args.acp or aow4diff.live_mod(cfg)
     texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
     out, warn = build(Game(cfg, acp), texts)
-    with open(os.path.join(site, 'Data', 'GEN', 'FactionCreation.json'), encoding='utf-8-sig') as f:
-        readings = {e['id'] for e in json.load(f) if e.get('type') == 'SubSociety'}
-    for k in sorted(readings - set(out)): warn.append('the site\'s %s has no quest in the game' % k)
-    for k in sorted(set(out) - readings): warn.append('%s (%s) is no reading of the site\'s' % (k, out[k]['quest']))
     path = os.path.join(site, 'Data', 'GEN', 'Prophecies.json')
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(out, f, indent=1, ensure_ascii=False)

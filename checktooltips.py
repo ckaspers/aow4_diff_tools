@@ -31,7 +31,7 @@ DATASETS = [
     'jsonItemForgeTypesLocalized', 'jsonItemForgeUpgradesLocalized', 'jsonUnitsLocalized', 'jsonAllFromPOLocalized',
     'jsonConceptTooltipsLocalized', 'jsonExtraTooltips', 'jsonLinkedAbilities', 'jsonSpellBook', 'jsonRelics',
     'jsonPantheon', 'jsonDestinyTraits', 'jsonStatusEffects', 'jsonFreeCities', 'jsonExtraAscendedInfo',
-    'jsonStructurePredictions',
+    'jsonStructurePredictions', 'jsonFactionCreation',
 ]
 
 HARNESS = r"""

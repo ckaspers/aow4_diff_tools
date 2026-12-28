@@ -230,7 +230,7 @@ def bare(s): return alltexts.plain_name(re.sub(r'</?eventColor>', '', s))
 
 def spell_links(s):
     """a link to a world map spell has no concept for the site to show ("Summon Vault Guardian"): its name, in white"""
-    link = re.compile(r'\[hyperlink,GLOBAL\.SPECIAL_OPERATIONS\.\w+\]((?:(?!\[hyperlink,).)*?)\[/hyperlink\]', re.S)
+    link = re.compile(r'\[hyperlink,GLOBAL\.SPECIAL_OPERATIONS\.[^\]]+\]((?:(?!\[hyperlink,).)*?)\[/hyperlink\]', re.S)
     while link.search(s):
         s = link.sub(lambda m: m.group(1) if '<span' in m.group(1) else '<span style="color:white">%s</span>' % m.group(1), s)
     return re.sub(r'\[spellref,[^\]]*\](.*?)\[/spellref\]', r'<span style="color:white">\1</span>', s, flags=re.S)

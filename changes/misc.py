@@ -256,7 +256,7 @@ def build(games, T, warn=print):
     return out
 
 if __name__ == '__main__':
-    import aow4diff, tooltips, empiretree
+    import aow4diff, tooltips, empire
     cfg = aow4diff.load_config(); acp = aow4diff.live_mod(cfg)
     games = {'V': Game(cfg, None), 'M': Game(cfg, acp)}
     for g in games.values(): g.cfg = cfg

@@ -38,6 +38,11 @@ CONCEPT = 'TDefaultGameConceptDescriptionResource'
 TYPED = re.compile(r'\{(?!GLOBAL\.|LOC\.)[^{}<>\[\]]+\}')
 KEY = re.compile(r'\{[^{}<\[\]]+\}')    # not "{<hp></hp>}": the site names that concept itself
 TOKEN = re.compile(rb'[A-Za-z0-9_@]{3,}')
+# a name of the game's in a link: letters, digits and _, but a few have more in them ({GLOBAL.PactOfVassalageLvl-1Concept},
+# {GLOBAL.SPECIAL_OPERATIONS.ARCTICA'S_ICE_AGE})
+NAMED = r"[^{}\[\]<>.,\s]+"
+# the fields a resource has its name in: an item's is Screen Name Link (a dragon's first claw, ASTRAL_DRAGON_CLAW_ITEM: Dragon Claw)
+NAME_FIELDS = ('Screen Name', 'Name', 'Title String', 'ScreenName', 'Screen Name Link')
 # words a text of the game names without a link, linked by the site to the resource with that DataStoreTag (whose
 # tooltip build_grouped makes), as the game links others: Mercantile Barony's Outposts "gain access to an Advanced
 # Work Camp upgrade", the Improved Work Camp (OUTPOST_EXTRACTION_CAMP), which no text of the game links. Or words the
@@ -220,14 +225,14 @@ COUNTED = set()
 
 
 def learn_counted(texts):
-    COUNTED.update(re.findall(r'<<m:\s*\{(GLOBAL\.[\w.]+?)(?:\.Hyperlink|\.Name)?\}>>', '\n'.join(texts.values())))
+    COUNTED.update(re.findall(r'<<m:\s*\{(GLOBAL\.[^{}]+?)(?:\.Hyperlink|\.Name)?\}>>', '\n'.join(texts.values())))
     COUNTED.discard('GLOBAL.CriticalHitConcept')    # "+10 Critical Hit Chance": the number is a percentage, no count
 
 
 # a number, an icon maybe, and a link: "1 <turn></turn> [hyperlink,GLOBAL.TurnConcept]Turns[/hyperlink]"; not the
 # second of "0/2"
 COUNT = re.compile(r'(?<![\w./])([+-]?\d+(?:\.\d+)?)(\s*(?:<(\w+)></\3>\s*)?'
-                   r'\[hyperlink,(GLOBAL\.[\w.]+)\](?:<(\w+)></\5>\s*)?)([^\[\]<]+?)(\[/hyperlink\])')
+                   r'\[hyperlink,(GLOBAL\.[^\]]+)\](?:<(\w+)></\5>\s*)?)([^\[\]<]+?)(\[/hyperlink\])')
 # a number that is no count: a tier ("Tier 1 Units", "tier 4 and 5 Dragon Units")
 NOT_A_COUNT = re.compile(r'(?i)\b(?:tier|rank|level)\s+(?:\d+\s*(?:and|or|to|-|,)\s*)?$')
 # a link that describes the noun after it, which the number counts: "a 3 Turn cooldown", "3 Tentacle units", "the 7
@@ -251,7 +256,7 @@ def many(s):
     """the game's plurals ("<<m:{GLOBAL.CityConcept.Hyperlink}>>": Cities), but one after a count of one ("1 [turn/]
     <<m:Turn>>")"""
     def one(m):
-        n = re.search(r'(?<![\w./])[+-]?1\s*(?:\[\w+/\]\s*|<(\w+)></\1>\s*)?$', s[:m.start()])
+        n = re.search(r'(?<![\w./])[+-]?1\s*(?:\[[\w-]+/\]\s*|<(\w+)></\1>\s*)?$', s[:m.start()])
         if n and not NOT_A_COUNT.search(s, 0, n.start()): return m.group(1)
         return plural(m.group(1))
     return re.sub(r'<<m:(.*?)>>', one, s)
@@ -266,19 +271,19 @@ def site_markup(s):
     s = re.sub(r'\^[A-Za-z]+', '', s)          # grammar marks: "Meds^z", "Arcanium Ore^ns"
     s = rebuild_lists(s.replace('[br/]', '<br>').replace('\n', '<br>'))
     s = s.replace('</bulletlist><br>', '</bulletlist>')    # a list already ends its line
-    s = re.sub(r'\[(\w+)/\]', r'<\1></\1>', s)  # icons: [gold/] -> <gold></gold>
+    s = re.sub(r'\[([\w-]+)/\]', r'<\1></\1>', s)  # icons: [gold/] -> <gold></gold>, [devotion-1/]
     s = style_tags(s)
     # a link's text starts at its first word (the game's Combat Casting Point link opens with a space)
     s = re.sub(r'(\[hyperlink,[^\]]*\])\s+', r'\1', s)
     # an icon before a link, spaced as everywhere else ("[minorcity/][hyperlink,...]Free City")
-    s = re.sub(r'(<(\w+)></\2>)(\[hyperlink,)', r'\1 \3', s)
+    s = re.sub(r'(<([\w-]+)></\2>)(\[hyperlink,)', r'\1 \3', s)
     # an icon the text puts before a link that brings the same one ("3 [turn/] {GLOBAL.TurnConcept.Hyperlink}")
-    s = re.sub(r'(<(\w+)></\2>)\s*(\[hyperlink,[^\]]*\])?\s*<\2></\2>', lambda m: m.group(1) + (' ' + m.group(3) if m.group(3) else ''), s)
+    s = re.sub(r'(<([\w-]+)></\2>)\s*(\[hyperlink,[^\]]*\])?\s*<\2></\2>', lambda m: m.group(1) + (' ' + m.group(3) if m.group(3) else ''), s)
     # the game draws an icon with room around it, the site does not: "+2 <allegiance></allegiance> Allegiance",
     # not "+2<allegiance></allegiance>Allegiance" (Void Stones)
-    s = re.sub(r'([0-9%])((?:\[hyperlink,[^\]]*\])?<(\w+)></\3>)',
+    s = re.sub(r'([0-9%])((?:\[hyperlink,[^\]]*\])?<([\w-]+)></\3>)',
                lambda m: m.group(0) if m.group(3).lower() in NOT_ICONS else m.group(1) + ' ' + m.group(2), s)
-    s = re.sub(r'(<(\w+)></\2>)(?=[A-Za-z])', lambda m: m.group(1) + ('' if m.group(2).lower() in NOT_ICONS else ' '), s)
+    s = re.sub(r'(<([\w-]+)></\2>)(?=[A-Za-z])', lambda m: m.group(1) + ('' if m.group(2).lower() in NOT_ICONS else ' '), s)
     return agree(s)
 
 
@@ -328,9 +333,14 @@ class Texts:
         want |= {k.rsplit('.', 1)[1].encode() for k in self.typed_globals}
         # and the tags of the site's own links, which no text of the game names (OUTPOST_EXTRACTION_CAMP)
         want |= {key.rsplit('.', 1)[1].encode() for links in SITE_LINKS.values() for key in links.values()}
+        # and the few tags that are no plain word (NAMED), each looked for on its own
+        odd = {t.encode() for s in texts.values() for t in re.findall(r'\{GLOBAL\.[A-Z_]+\.(%s)' % NAMED, s) + re.findall(r'\{(%s)>' % NAMED, s)
+               if not re.fullmatch(r'[A-Za-z0-9_]+', t)}
         self.where = collections.defaultdict(list)
         for rid, raw in game.raw.items():
             for tok in set(TOKEN.findall(raw)) & want: self.where[tok.decode()].append(rid)
+            for tag in odd:
+                if tag in raw: self.where[tag.decode()].append(rid)
         self.globals = self._libraries()
         self._users, self._tagged, self._done, self._concepts, self._linked, self._shown_by = {}, {}, {}, {}, {}, {}
         self._defaults, self._elsewhere = {}, {}
@@ -476,7 +486,7 @@ class Texts:
         # named after the one the game takes (in_group): its own values only when it is the only one ("2 Extra
         # Retaliations" and "Extra Retaliation" share EXTRA_RETALIATION)
         found = self.in_group(group, tag)
-        name = next((n for n in (self.link_text(r, 'Screen Name', 'Name', 'Title String', 'ScreenName', own=len(found) == 1) for r in found)
+        name = next((n for n in (self.link_text(r, *NAME_FIELDS, own=len(found) == 1) for r in found)
                      if n is not None), None)
         if name is None:
             self.unresolved['GLOBAL.%s.%s' % (group, tag)] += 1
@@ -604,10 +614,10 @@ class Texts:
         def one(m):
             key = m.group(0)
             if key in vals: return vals[key]
-            g = re.fullmatch(r'\{GLOBAL\.([A-Z_]+)\.([A-Za-z0-9_]+?)(?:\.(Hyperlink|Name))?\}', key)
+            g = re.fullmatch(r'\{GLOBAL\.([A-Z_]+)\.(%s)(?:\.(Hyperlink|Name)\.?)?\}' % NAMED, key)
             if g and g.group(1).isupper() and not g.group(1).endswith('Concept'):
                 return self.grouped(g.group(1), g.group(2), g.group(3))
-            g = re.fullmatch(r'\{GLOBAL\.([A-Za-z0-9_]+?)(?:\.(Hyperlink|Name))?\}', key)
+            g = re.fullmatch(r'\{GLOBAL\.(%s)(?:\.(Hyperlink|Name)\.?)?\}' % NAMED, key)
             if g: return self.concept(g.group(1), g.group(2))
             g = re.fullmatch(r'\{LOC\.([^{}]+)\}', key)
             if g:
@@ -739,11 +749,11 @@ def build_concepts(texts_of, old):
         title_mid, desc_mid, link_mid = mid('Title String'), mid('Description String'), mid('Hyperlink')
         if not title_mid or title_mid not in texts_of.T: continue
         title = texts_of(title_mid)
-        name = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>|\[/?hyperlink[^\]]*\]|\[\w+/\]', '', title)).strip()
+        name = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>|\[/?hyperlink[^\]]*\]|\[[\w-]+/\]', '', title)).strip()
         if not name: continue
         link = texts_of(link_mid) if link_mid and link_mid in texts_of.T else ''
         # the icon: the Title's, else the Hyperlink's, else the one the site had ("personalityAstral02")
-        icon = re.search(r'<(\w+)></\1>', title) or re.search(r'<(\w+)></\1>', link)
+        icon = re.search(r'<([\w-]+)></\1>', title) or re.search(r'<([\w-]+)></\1>', link)
         icon = icon.group(1) if icon else (old.get('GLOBAL.' + key) or {}).get('icon')
         display = name
         inner = re.search(r'\[hyperlink,[^\]]*\](.*?)\[/hyperlink\]', link)
@@ -776,7 +786,7 @@ def build_grouped(texts_of, texts, out, site, libraries, write_icons=True):
     linked = set()
     for e in texts:
         for v in e.values():
-            if isinstance(v, str): linked.update(re.findall(r'\[hyperlink,(GLOBAL\.[A-Z_]+\.[A-Za-z0-9_]+)\]', v))
+            if isinstance(v, str): linked.update(re.findall(r'\[hyperlink,(GLOBAL\.[A-Z_]+\.%s)\]' % NAMED, v))
     linked |= texts_of.typed_globals    # Eldritch Wake: only Landmarks.json's Leviathan Tail links it
     made, icons = 0, 0
     for key in sorted(linked):
@@ -800,7 +810,7 @@ def build_grouped(texts_of, texts, out, site, libraries, write_icons=True):
                     break
         # without the icon of its kind: "[conduit/] Altar of Marching Gloom" is the Altar of Marching Gloom
         # its counted word as the game counts it: "+1 <<m:Retaliation Attack>>" is +1 Retaliation Attack
-        name = plain_name(re.sub(r'<[^>]+>|\[/?hyperlink[^\]]*\]|\[\w+/\]', '', many(name)))
+        name = plain_name(re.sub(r'<[^>]+>|\[/?hyperlink[^\]]*\]|\[[\w-]+/\]', '', many(name)))
         if not name or name.lower() in abilities: continue
         description = site_markup(description).replace('\0', '<eventColor>{').replace('\1', '}</eventColor>')
         if not description.strip(): continue

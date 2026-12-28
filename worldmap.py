@@ -79,8 +79,6 @@ def text_of(T, rid, field):
     t = aw_text(T, rid, field)
     t = re.sub(r'\bm(\[hyperlink,[^\]]+\])(.*?)(\[/hyperlink\])', lambda m: m.group(1) + alltexts.plural(m.group(2)) + m.group(3), t)
     for k, v in PLAY.items(): t = t.replace('<eventColor>%s</eventColor>' % k, '<eventColor>%s</eventColor>' % v)
-    # a concept whose name has a hyphen isn't taken for one
-    t = t.replace('<eventColor>GLOBAL.PactOfVassalageLvl-1Concept.Hyperlink</eventColor>', '[hyperlink,GLOBAL.PactOfVassalageLvl-1Concept]Tributary[/hyperlink]')
     # a played value at the start of the text
     return re.sub(r'^(<eventColor>)([a-z])', lambda m: m.group(1) + m.group(2).upper(), t)
 
