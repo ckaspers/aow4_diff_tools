@@ -82,7 +82,7 @@ class Game:
         self.D = Decoder(self.S)
         self.raw, self.pack = {}, {}
         self.file = {}      # the file a resource was read from (a pack, the mod's .acp): what a picture drawn from it is older than
-        self._node = {}
+        self._node, self._cls, self._of_class = {}, {}, None
         for rel, full in aow4diff.scan_game(aow4diff.content_dir(cfg['game'])).items():
             if os.path.getsize(full) > 8_000_000: continue
             self._add(open(full, 'rb').read(), rel, full)
@@ -101,7 +101,9 @@ class Game:
             cid, rid, name = aow4diff.res_head(raw)
             if rid: self.raw[rid] = raw; self.pack[rid] = rel; self.file[rid] = full
 
-    def cls(self, rid): return self.S.name(aow4diff.res_head(self.raw[rid])[0])
+    def cls(self, rid):
+        if rid not in self._cls: self._cls[rid] = self.S.name(aow4diff.res_head(self.raw[rid])[0])
+        return self._cls[rid]
 
     def name(self, rid): return aow4diff.res_head(self.raw[rid])[2] or ''
 
@@ -110,7 +112,11 @@ class Game:
         return self._node[rid]
 
     def of_class(self, cls):
-        return [r for r in self.raw if self.cls(r) == cls]
+        """the resources of a class, in the order they were read; sorted out once, the first time any is asked for"""
+        if self._of_class is None:
+            self._of_class = {}
+            for r in self.raw: self._of_class.setdefault(self.cls(r), []).append(r)
+        return list(self._of_class.get(cls, ()))
 
 
 def income(game, rid, ids=False):

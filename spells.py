@@ -2,7 +2,7 @@
 
     python spells.py --site PATH [--acp MOD.acp | --no-mod]
 
-Writes Data/GEN/SpellBook.json and Relics.json, and the icons of what the dump leaves out to Icons/SpellIcons/ and Icons/SiegeProjectIcons/.
+Writes Data/GEN/SpellBook.json, and the icons of what the dump leaves out to Icons/SpellIcons/ and Icons/SiegeProjectIcons/.
 The site folder is --site, else config.json's "site"; the mod is --acp, else the first .acp in the Mods folder.
 
 Costs, categories, where a spell comes from and DLCs are the live game's. Texts are the dump's (Data/EN/Spells.json): the
@@ -44,7 +44,7 @@ import argparse, bisect, collections, datetime, json, os, re, struct, sys
 import aow4diff, alltexts, stale, tooltips
 from ancientwonders import GameIcons, text_of
 from spawnsets import category_sets
-from citytree import Game, fields, refs, names, tags, value, msgid, hexid, units_needing, units_of
+from citytree import Game, fields, refs, names, tags, value, msgid, hexid
 from enchantments import unit_upgrades
 from worldmap import dlc_of, key_of, happening_tab, schedule, story_events, text_of as wm_text
 
@@ -371,13 +371,11 @@ class Sources:
             if 'MagicVictory' in game.pack[u] and skill: return [{'kind': 'Magic Victory', 'name': self.named(skill)}]
             return []
         if cls == 'THeroSkill':
-            if 'Secret Spell' in name: return [{'kind': 'Secret Spell', 'name': 'Secret Spell'}]
+            if 'Secret Spell' in name: return [{'kind': 'Secret Spell', 'name': self.named(u, 'Secret Spell')}]
             return [{'kind': 'Hero Skill', 'name': self.named(u, re.sub(r'^HS |\s*- Hero Skill Normal$', '', name))}]
         if cls == 'TTokenDefinition':
-            if 'Secret Scroll' in name: return [{'kind': 'Secret Spell', 'name': 'Secret Spell'}]
             return [{'kind': 'Artifact', 'name': self.named(u, name.split(' - ')[0].strip())}]
         if cls == 'TStoryEventResource':
-            if 'Arcanum Adventure' in name: return [{'kind': 'Secret Spell', 'name': 'Secret Spell'}]
             m = re.match(r'Exploration Site Event - T\d - \s*(.+?):', name)
             if m: return [self.wonder(m.group(1))]
             if u in self.happening_of: return [self.happening(self.happening_of[u])]
@@ -459,7 +457,7 @@ class Sources:
             out = {k: s for k, s in out.items() if len(gives[k]) == most}
         return self.ordered(out.values())
 
-    ORDER = ('Tome', 'Magic Victory', 'Hero Skill', 'Secret Spell', 'Artifact', 'Ancient Wonder', 'Landmark', 'Cosmic Happening', 'Oceanic Happening',
+    ORDER = ('Tome', 'Magic Victory', 'Hero Skill', 'Artifact', 'Secret Spell', 'Ancient Wonder', 'Landmark', 'Cosmic Happening', 'Oceanic Happening',
              'City Structure', 'Culture', 'Trait', 'Ruler')
 
     def ordered(self, sources):
@@ -586,22 +584,8 @@ def build(game, T, site, icons, warn):
         return [{'name': sources.named(r) if r else None, 'icon': icon_of.get(r) if r else None, 'sources': given}
                 for r, given in sources.also(props, rid, came)]
 
-    import freecities    # here: it imports this module
-    set_name = lambda r: freecities.snake(T.T.get(msgid(fields(game.node(r)).get('Screen Name')), game.name(r)))
-    set_names = collections.Counter(set_name(r) for r in game.of_class('THouseUpgradeSetSettings'))
-
-    def dwelling_id(set_rid):
-        """a dwelling's upgrade set's id in FreeCities.json, made as freecities.py makes it (which runs after this): its
-        name, with its affinity where two sets have the name (a Pirate Dwelling personality's)"""
-        base = set_name(set_rid)
-        if set_names[base] < 2: return base
-        for entry in (fields(fields(game.node(set_rid)).get('Mandatory')).get('Entries') or ('l', []))[1]:
-            if value(fields(entry).get('Name')) == 'Affinity Side Property':
-                for n, p in refs(fields(entry).get('Pick One')):
-                    affinity = freecities.affinity_of(game, p, T.T)
-                    if affinity: return base + '_' + freecities.snake(affinity)
-        warn.append('%s: two sets have its name and it has no affinity' % game.name(set_rid))
-        return base
+    from freecities import set_ids    # here: it imports this module
+    dwelling_id = set_ids(game, T.T)    # a dwelling's upgrade set's id in FreeCities.json
 
     def house_trade(rid, unlock, name):
         """(trade, captain) of a spell a dwelling's House Trade unlocks, (None, None) for the others. trade: the dwelling
@@ -614,7 +598,7 @@ def build(game, T, site, icons, warn):
         set_rid, t = found
         f = fields(game.node(t))
         state = refs(f.get('Minimum Diplomatic State Requirement'))
-        trade = {'dwelling': dwelling_id(set_rid), 'state': text_of(T, state[0][1], 'Hyperlink') if state else None,
+        trade = {'dwelling': dwelling_id[set_rid], 'state': text_of(T, state[0][1], 'Hyperlink') if state else None,
                  'cost': worded(resources(f.get('Trade Cost')), name)}
         alias = hero_alias(game, rid)
         if not alias: return trade, None
@@ -814,42 +798,6 @@ def unit_sites(site):
     return out
 
 
-def artifacts(game, T, site, dump, warn):
-    """Data/GEN/Relics.json as the site reads it, with the game's names, the spells each unlocks and the units it lets cities
-    draft (unit_unlock: Heart of the Maer's Ghost Ship, Nimue's Secret Scroll's Direcaster); the ids and pictures stay
-    upstream's, found by text id"""
-    needed_by = units_needing(game, site)
-    old = {e['extraLookup']: e for e in json.load(open(os.path.join(site, 'Data', 'GEN', 'Relics.json'), encoding='utf-8-sig'))}
-    # a spell needs all its unlock properties: an artifact unlocks it if it gives them all (Heart of the Maer gives Soul
-    # Drain Ritual's and Thrall Effigy's Soul Unlock, not their Thrall Unlock or Thrall Conversion Unlock)
-    spells_of, needs = collections.defaultdict(list), {}
-    for rid, s in dump.items():
-        if rid in game.raw and s['id'] not in NOT_SPELLS:
-            need = [p for n, p in refs(fields(game.node(rid)).get('Required Unlock Side Properties'))]
-            for p in need: spells_of[p].append(s['id'])
-            needs.setdefault(s['id'], []).append(set(need))    # spells sharing an id: each its own
-    out = {}
-    for rid in game.of_class('TTokenDefinition'):
-        name = game.name(rid)
-        if ' - Artifact' not in name: continue
-        f = fields(game.node(rid))
-        text = re.sub(r'@NAME$', '', msgid(f.get('Screen Name')) or '')
-        e = old.get(text)
-        if not e:
-            warn.append('%s: an artifact the site has no picture for' % name)
-            continue
-        props = [p for n, p in refs(f.get('Properties'))]
-        spells = [i for i in dict.fromkeys(i for p in props for i in spells_of.get(p, [])) if any(n <= set(props) for n in needs[i])]
-        units = units_of([p for n, p in refs(f.get('Properties'))], needed_by)
-        out[text] = {**e, 'name': alltexts.plain_name(text_of(T, rid, 'Screen Name')), **({'spell': [{'id': i} for i in spells]} if spells else {}),
-                     **({'unit_unlock': [{'id': i} for i in units]} if units else {})}
-        if not spells: out[text].pop('spell', None)
-        if not units: out[text].pop('unit_unlock', None)
-    for text, e in old.items():
-        if text not in out: warn.append('%s: in the list, not in the game' % e['name'])
-    return [out[t] for t in old if t in out]
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--site', help='the website\'s folder (default: "site" in config.json)')
@@ -866,11 +814,6 @@ def main():
     T = alltexts.Texts(game, texts)
     warn = []
     spells, siege, left_out = build(game, T, site, GameIcons(game), warn)
-    dump = {hexid(s['resid']): s for s in json.load(open(os.path.join(site, 'Data', 'EN', 'Spells.json'), encoding='utf-8-sig'))}
-    relics = artifacts(game, T, site, dump, warn)
-    with open(os.path.join(site, 'Data', 'GEN', 'Relics.json'), 'w', encoding='utf-8', newline='\n') as f:
-        json.dump(relics, f, indent=1, ensure_ascii=False)
-        f.write('\n')
     out = os.path.join(site, 'Data', 'GEN', 'SpellBook.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),

@@ -38,11 +38,11 @@ the one a map structure definition (TRMGStructureDefinition) names with a city c
 names (Crystal, Pirate), else whose Screen Name the set has (Umbral). An offer is {"tome", "skill"} (a TGridSkill by its
 Group Link, Tomes.json's tome, and its name), {"spell"} (a skill outside a tome, by the site's spell its sub-skills
 unlock: a Pirate Dwelling's captain), {"random": {"affinity", "skills": [[tome, name]]}} (a random skill, the skills its
-filter and tier range let in), {"item"} (HeroItems.json's id), {"artifact"} (Relics.json's id by text id) or {"unit"},
+filter and tier range let in), {"item"} (HeroItems.json's id), {"artifact"} (Relics.json's id, artifacts.py's) or {"unit"},
 with "cost" ([[amount, icon]], the icon the resource's Hyperlink text shows: [influence/] Imperium) and "once" (Buy
 Once). Free cities have no trades: Free City - Random House's are empty.
 """
-import argparse, json, os, re, sys
+import argparse, collections, json, os, re, sys
 
 import aow4diff, tooltips
 from citytree import Game, fields, refs, value, hexid, tags, msgid
@@ -203,6 +203,21 @@ def set_house(game, cores, set_rid):
     return found[0] if len(set(found)) == 1 else None
 
 
+def set_ids(game, texts):
+    """{house upgrade set: its id in FreeCities.json}: its name's, with its affinity's where sets share a name (a Pirate
+    Dwelling personality's two). Shared with spells.py and artifacts.py (2026-12-28)"""
+    ids = {r: snake(texts.get(msgid(fields(game.node(r)).get('Screen Name')), game.name(r))) for r in game.of_class('THouseUpgradeSetSettings')}
+    count = collections.Counter(ids.values())
+    for r, i in ids.items():
+        if count[i] < 2: continue
+        entries = fields(game.node(r)).get('Mandatory')
+        for entry in items(fields(entries).get('Entries')) if entries else []:
+            if value(fields(entry).get('Name')) != 'Affinity Side Property': continue
+            affinity = next((a for n, p in refs(fields(entry).get('Pick One')) for a in [affinity_of(game, p, texts)] if a), None)
+            if affinity: ids[r] = i + '_' + snake(affinity)
+    return ids
+
+
 class Trades:
     """a dwelling's House Trades: what its house (THouseR) offers, through its House Trade Settings' Required and Optional
     trade options, and what the set adds (a Pirate Dwelling personality's, its Mandatory upgrade holding trade options)"""
@@ -224,7 +239,7 @@ class Trades:
         self.items = {hexid(e['resid']): e['id'] for e in read_json('EN', 'HeroItems.json')}
         self.units = {hexid(e['resid']): e['id'] for e in read_json('EN', 'Units.json')}
         self.spells = {hexid(e['resid']): e['id'] for e in read_json('EN', 'Spells.json')}
-        self.relics = {r['extraLookup']: r['id'] for r in read_json('GEN', 'Relics.json') if r.get('extraLookup')}
+        self.relics = {hexid(r['resid']): r['id'] for r in read_json('GEN', 'Relics.json')}
         # every skill a random trade can draw: its tier, requisites and tome
         self.skills = []
         for g in game.of_class('TGridSkill'):
@@ -285,21 +300,25 @@ class Trades:
         elif cls == 'THouseTradeHeroEquipmentOptionR':
             e['item'] = self.items.get(target('Equipment Resource Link'))
         elif cls == 'THouseTradeInstantTokenOptionR':
-            token = msgid(fields(game.node(target('Token Definition'))).get('Screen Name')) if target('Token Definition') else ''
-            e['artifact'] = self.relics.get(re.sub(r'@NAME$', '', token or ''))
+            e['artifact'] = self.relics.get(target('Token Definition'))
         elif cls == 'THouseTradeUnitOptionR':
             e['unit'] = self.units.get(target('Unit'))
         if not e: return None    # skill and random have said why
         if not all(e.values()):
             self.warn.append('%s: the site lacks what it gives' % game.name(o))
             return None
-        e['cost'] = []
-        for resource, amount in spells_resources(f.get('Trade Cost')):
-            icon = re.search(r'\[(\w+)/\]', link_text(game, self.texts, resource, 'Hyperlink')) if resource in game.raw else None
-            if not icon: self.warn.append('%s: its cost in %s has no icon' % (game.name(o), game.name(resource) if resource in game.raw else resource))
-            e['cost'].append([amount, icon.group(1) if icon else 'gold'])
+        e['cost'] = self.cost(o)
         if value(f.get('Buy Once')) == 'true': e['once'] = True
         return e
+
+    def cost(self, o):
+        """a trade's cost: [[amount, icon]], the icon its resource's Hyperlink text shows"""
+        game, out = self.game, []
+        for resource, amount in spells_resources(fields(game.node(o)).get('Trade Cost')):
+            icon = re.search(r'\[(\w+)/\]', link_text(game, self.texts, resource, 'Hyperlink')) if resource in game.raw else None
+            if not icon: self.warn.append('%s: its cost in %s has no icon' % (game.name(o), game.name(resource) if resource in game.raw else resource))
+            out.append([amount, icon.group(1) if icon else 'gold'])
+        return out
 
     def skill(self, o, grid):
         """a tome's skill by its tome and name (Tomes.json), else the site's spells its sub-skills unlock"""
@@ -347,7 +366,7 @@ def build(game, site, texts):
     resolve = Resolver(game, site)
     trades = Trades(game, site, texts, resolve.warn)
     tiers = city_tiers(game)
-    out = []
+    out, set_id = [], set_ids(game, texts)
     for rid in game.of_class('THouseUpgradeSetSettings'):
         f = fields(game.node(rid))
         resolve.set = game.name(rid)
@@ -356,7 +375,7 @@ def build(game, site, texts):
         if 'HouseUpgradeSet.CultureHouse' in held: kind = 'culture'
         elif value(f.get('Type')) == 'Thematic' and any(t.startswith('HouseUpgradeSet.') for t in held): kind = 'thematic'
         else: kind = 'dwelling'
-        e = {'id': snake(texts.get(name, game.name(rid))), 'kind': kind}
+        e = {'id': set_id[rid], 'kind': kind}
         if dlc_of(game, rid): e['DLC'] = dlc_of(game, rid)
         e['name'], e['description'] = name, desc
         tier = [n for n, i in refs(f.get('Tier'))]
@@ -379,10 +398,6 @@ def build(game, site, texts):
         found = trades(rid, kind)
         if found: e['trades'] = found
         out.append(e)
-    # a name two sets share (a Pirate Dwelling personality's two affinities): the id says the affinity
-    shared = {i for i in (e['id'] for e in out) if sum(x['id'] == i for x in out) > 1}
-    for e in out:
-        if e['id'] in shared and e.get('affinity'): e['id'] += '_' + snake(e['affinity'])
     ids = [e['id'] for e in out]
     for i in sorted({i for i in ids if ids.count(i) > 1}): resolve.warn.append('two sets are named %s' % i)
     out.sort(key=lambda e: (SECTIONS.index(e['kind']), plain(texts.get(e['name'], e['id'])).lower(), e['id']))
