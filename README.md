@@ -74,7 +74,7 @@ Other commands:
 | `python heroskills.py --site PATH [--acp mod.acp \| --no-mod]` | Where a hero skill outside the skill trees comes from, which skills no player can get, and the signature skills' own texts the dump leaves out (it shows them by their passive, which says less: Elder of Shadow's stats, a Giant King rune's Mana upkeep) and what a hero needs before one is offered (an affinity's level, another skill), and an ambition's reward that the dump gives only as "Unit has:" with what it gives (Demolitionist's Summon Devastator Sphere), for the same website (run after `ancientwonders.py`, whose wonders it names) |
 | `python heroitems.py --site PATH [--acp mod.acp \| --no-mod] [--verbose]` | Where each hero item comes from (loot, a shop, a dwelling, a culture's action, a story, a starting loadout, a culture's default gear, a faction mount, a Pantheon blueprint), and what the Pantheon unlocks in the Item Forge (its infusions, the upgrades locked on its blueprints), for the same website (run after `ancientwonders.py`); `--verbose` lists what holds an item's loot that the tool doesn't know |
 | `python statuseffects.py --site PATH [--acp mod.acp \| --no-mod]` | The status effects for the same website: whether the game counts each as negative or positive, how many times it stacks, what it counters, whether a dispel removes it, and the tags the game's texts link it by |
-| `python inplay.py --site PATH [--acp mod.acp \| --no-mod] [--verbose]` | The abilities and status effects of the same website no player meets in the game though they are in its files (an old hero skill's ability, a deprecated affinity trait), and why; `--verbose` also lists what the others come down to (run after `spells.py`, `heroskills.py` and `statuseffects.py`) |
+| `python inplay.py --site PATH [--acp mod.acp \| --no-mod] [--verbose]` | The abilities and status effects of the same website no player meets in the game though they are in its files (an old hero skill's ability, a deprecated affinity trait), and why, and what gives those no unit has from the start and the status effects that share a name; `--verbose` also lists what the others come down to (run after `spells.py`, `heroskills.py` and `statuseffects.py`) |
 | `python sitedate.py [--site PATH]` | Sets the "Updated:" date at the top of the same website to today |
 | `python changes/update.py [--vanilla FOLDER] [--acp mod.acp] [--page-only]` | The same website's page of everything the mod changes, next to the game without it (`HTML/Changes.html`). It needs a second DUMPALL dump, made with the mod switched off: move its files into a folder `Vanilla <date>` in the game's `JSONDump` folder, once per game update. The newest is used, and one older than the game stops it. The rest it reads from the mod as released (Steam's Workshop copy), so run it once a release is out and downloaded |
 | `python builderlookup.py --site PATH [--dry-run]` | The lookup lists behind the same website's Faction Creator and Hero Builder share links (a link holds each choice as its place in them): adds at their end what the dump has that they lack, so a new trait, tome, hero skill or ambition can go in a link; nothing already there moves. Reads the site's files only |
@@ -248,6 +248,10 @@ Strife's Infernal Blaze). Each is written as `Data/EN/Abilities.json` has it (da
 requisites, notes, icon), and its icon goes to `Icons/UnitIcons/`. Damage is the ability's own: the dump's includes
 the unit's bonuses (Astra's Divine Sundering: Mythic +10%, Zeal +4). `--check` compares every other field with the
 dump's abilities of the same name. Run it before `alltexts.py`, which then writes no concept tooltip for them.
+
+It also writes `Data/GEN/AbilityExtras.json`: what an ability costs to use and the medal ranks, in the game's words; which
+passives are a unit's class (Fighter, Tower) or type (Animal, Undead) or mark a deprecated unit; and the descriptions the
+dump lost words of.
 
 ## City tree for a website
 

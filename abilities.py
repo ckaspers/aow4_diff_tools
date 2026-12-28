@@ -19,6 +19,19 @@ of the two a link means.
 So is an ability a unit enchantment gives that the dump has no copy of (Staves of Mending's Mending Touch: the dump's of
 that name is a hero skill's), so a unit card shows it with the enchantment; its tag only if a link by it opens it.
 
+And Data/GEN/AbilityExtras.json, what the site needs of abilities that the dump doesn't say:
+
+    actions       what an ability costs to use, by its icon tag in actionPoints: {tag, name, text}, in the game's words
+                  ("Single Action", "Ability costs a single action point. The unit's turn ends afterwards.")
+    medals        the medal ranks' names: {"2": "Soldier", ... "6": "Legend"}, as the dump's medal_rewards_2 ... _6
+    unit_classes  the passives that are a unit's class (Fighter, Tower): [{slug, name}], those a unit type (TUnitType)
+                  asks for by its requisites
+    unit_types    those that are what a unit is (Animal, Undead): the other secondary passives with a text in the
+                  classes' group (UPGRADES_CORE_UNITPROPERTIES@)
+    deprecated    the "DEPRECATED UNIT!" passives, the same: a unit with one is not in the game
+    texts         {slug: text}: the game's description where the dump's has lost words (Dire Queen's "+25 Hit
+                  Points per defending Penguin at the start of combat" is "per defending at the start of" in the dump)
+
 An ability is a TAbilityProperty; linked means a game text names its DataStoreTag ({GLOBAL.PROPERTIES.<tag>...}).
 Texts are filled in as all.json's are (alltexts.Texts). Run it before alltexts.py, which leaves these abilities out of
 the concept tooltips: the site opens the ability's own tooltip, as the game does.
@@ -37,6 +50,16 @@ DAMAGE = [('Physical', 'damagephysical'), ('Blight', 'damageblight'), ('Shock', 
           ('Fire', 'damagefire'), ('Spirit', 'damagespirit'), ('Frost', 'damagefrost')]
 # an accuracy setting's Accuracy left out: the schema has no defaults for fractions, the dump shows 90% (1086 times)
 DEFAULT_ACCURACY = 0.9
+# what an ability costs to use, in the game's order: its icon tag, its name's text and its description's
+COSTS = [('singleuseaction', 'INTERFACE@ABILITY@SINGLE_ACTION', 'CONCEPT@ACTION_POINTS@DESCRIPTION_SINGLE'),
+         ('repeatingaction', 'INTERFACE@ABILITY@ABILITY_REPEATING', 'CONCEPT@ACTION_POINTS@DESCRIPTION_REPEATING'),
+         ('fullaction', 'INTERFACE@ABILITY@FULL_ACTION', 'CONCEPT@ACTION_POINTS@DESCRIPTION_FULL'),
+         ('fullactioncontinue', 'INTERFACE@ABILITY@FULL_ACTION_CONTINUE', 'CONCEPT@ACTION_POINTS@DESCRIPTION_FULL_ACTION_CONTINUE'),
+         ('leaveoneaction', 'INTERFACE@ABILITY@LEAVE_ONE_ACTION_POINT', 'CONCEPT@ACTION_POINTS@DESCRIPTION_LEAVE_ONE'),
+         ('freeaction', 'INTERFACE@ABILITY@FREE_ACTION', 'CONCEPT@ACTION_POINTS@DESCRIPTION_FREE')]
+# the medal ranks, as the dump numbers them (medal_rewards_2 ... _6)
+MEDALS = {n: 'INTERFACE@HUD_UNITPANEL@' + k for n, k in ((2, 'TROOPER'), (3, 'VETERAN'), (4, 'EXPERT'), (5, 'ELITE'), (6, 'LEGEND'))}
+UNIT_TEXTS, DEPRECATED = 'UPGRADES_CORE_UNITPROPERTIES@', 'UPGRADES_CORE_UNITPROPERTIES@UNUSED@NAME'
 
 
 def dump_links(s):
@@ -167,6 +190,44 @@ def check(abilities, dump):
         print('%-12s %4d same, %3d differ' % (k, same[k], len(differ[k])), *differ[k][:4], sep='\n    ' if differ[k] else '')
 
 
+def shown_words(s): return re.findall(r"[\w'%+-]+", plain(s))
+
+
+def lost_texts(abilities, dump):
+    """{slug: the game's description} of the dump's abilities whose own has lost words: the same words in the same order
+    but for some missing. Not one with a value that isn't filled in (that is the game's, {TAG>...}, in a colour)"""
+    by, texts, out = enchantments.ability_resources(abilities.game), {}, {}
+    for a in dump:
+        slug, said = a['slug'], shown_words(a.get('description'))
+        if not said: continue
+        rid = slug.upper() if re.fullmatch('[0-9a-fA-F]{16}', slug) else enchantments.ability_of(abilities.game, slug, by, only=True)
+        if rid not in abilities.game.raw: continue
+        if rid not in texts: texts[rid] = abilities.link(rid, 'Screen Description')
+        full = shown_words(texts[rid])
+        rest = iter(full)
+        if len(said) < len(full) and '{' not in texts[rid] and all(w in rest for w in said): out[slug] = dump_links(texts[rid])
+    return out
+
+
+def extras(abilities, dump, units):
+    """AbilityExtras.json (the docstring)"""
+    game = abilities.game
+    classes = {i for t in game.of_class('TUnitType') for n, r in refs(fields(game.node(t)).get('Requisites')) if r in game.raw
+               for m, i in refs(fields(game.node(r)).get('Property Link'))}
+    names = {a['slug']: a['name'] for a in dump}
+    kinds = {'unit_classes': [], 'unit_types': [], 'deprecated': []}
+    for field in ('primary_passives', 'secondary_passives'):    # what a unit is stands by its name, not among its passives
+        for slug in dict.fromkeys(p['slug'] for u in units for p in u.get(field) or []):
+            text = msgid(fields(game.node(slug.upper())).get('Screen Name')) or '' if slug.upper() in game.raw else ''
+            kind = ('deprecated' if text == DEPRECATED else None if field == 'primary_passives' or not text.startswith(UNIT_TEXTS)
+                    else 'unit_classes' if slug.upper() in classes else 'unit_types')
+            if kind and not any(e['slug'] == slug for e in kinds[kind]): kinds[kind].append({'slug': slug, 'name': names[slug]})
+    return {'actions': [{'tag': tag, 'name': abilities.text(name), 'text': abilities.text(text)} for tag, name, text in COSTS],
+            'medals': {str(n): abilities.text(t) for n, t in MEDALS.items()},
+            **{k: sorted(v, key=lambda e: (e['name'], e['slug'])) for k, v in kinds.items()},
+            'texts': lost_texts(abilities, dump)}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--site', help='the website\'s folder (default: "site" in config.json)')
@@ -225,6 +286,14 @@ def main():
         json.dump(entries, f, indent=1, ensure_ascii=False)
         f.write('\n')
     print('%d abilities the texts link to that the dump leaves out (%d icons exported) -> %s' % (len(entries), icons, path))
+
+    more = extras(abilities, dump, json.load(open(os.path.join(site, 'Data', 'EN', 'Units.json'), encoding='utf-8-sig')))
+    path = os.path.join(site, 'Data', 'GEN', 'AbilityExtras.json')
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(more, f, indent=1, ensure_ascii=False)
+        f.write('\n')
+    print('%d unit classes, %d types, %d "deprecated" passives, %d texts the dump lost words of -> %s'
+          % (len(more['unit_classes']), len(more['unit_types']), len(more['deprecated']), len(more['texts']), path))
 
 
 if __name__ == '__main__':

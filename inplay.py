@@ -6,8 +6,9 @@ the live game with a mod on top if one is given.
 Writes Data/GEN/AbilitiesInPlay.json:
 
     left_out  [{slug, name, kind (Active, Status), why}]: what the Abilities pages leave out, and what it comes down to
-    given_by  {slug: [{kind, id} | {kind, name, tab...}]}: of the active abilities in play, what the site has that gives
-              them, for their cards to name. {kind, id}: what it judges (kind Spell, Hero Skill, Hero Item, Infusion,
+    given_by  {slug: [{kind, id} | {kind, name, tab...}]}: of the active abilities in play, and of the status effects in play
+              that share their name with another of other words (the four Sharpened Conjure Weapons, two Doomed), what the
+              site has that gives them, for their cards to name. {kind, id}: what it judges (kind Spell, Hero Skill, Hero Item, Infusion,
               Unit, Medal, Siege Project, Tome, Structure; id the site's): the Forbidden Tome signature skill that names
               Fire Hex, the unit enchantment Tuning Kits for Overcharge, the Peacebringer that gains Arrow of Harmony as a
               Sworn Paragon, the medal reward that gives Sprint (a unit type's: Medal, by the slug of the reward its
@@ -58,7 +59,11 @@ STORY_PACK = re.compile(r'StoryRealm|/Base_\w+Realm\.rpk')
 # a part works only when something holds it, as does a hero skill (heroskills.py: what no tree or source holds is left
 # out); anything else at the top is a way into the game
 PART = re.compile(r'(Effect|Targeter|Property|PropertyGroup|Modifier|Upgrade|Description|AbilityProperty|Ability|HeroSkill)$')
-DEPRECATED_PASSIVES = {'000003e300005fe2', '000003e300005fe5', '000003e300005fe7', '000003e300005fe6'}
+
+
+def deprecated_passives(site):
+    """the "DEPRECATED UNIT!" passives' slugs (abilities.py's AbilityExtras.json)"""
+    return {e['slug'] for e in json.load(open(os.path.join(site, 'Data', 'GEN', 'AbilityExtras.json'), encoding='utf-8'))['deprecated']}
 
 
 def paths(node, target, path=()):
@@ -78,9 +83,9 @@ class InPlay:
         read = lambda *p: json.load(open(os.path.join(site, *p), encoding='utf-8-sig'))
         # what the website already judges: (in play, what it is); and of what is in play, its kind and the site's id
         self.judged, self.site = {}, {}
-        unused = {r for r, e in read('Data', 'GEN', 'UnitExtras.json').items() if e.get('unused')}
+        unused, deprecated = {r for r, e in read('Data', 'GEN', 'UnitExtras.json').items() if e.get('unused')}, deprecated_passives(site)
         for u in read('Data', 'EN', 'Units.json'):
-            dead = u['id'] in ('fracture', 'townsman') or any(x['slug'] in DEPRECATED_PASSIVES for x in u['primary_passives'])
+            dead = u['id'] in ('fracture', 'townsman') or any(x['slug'] in deprecated for x in u['primary_passives'])
             what = 'Deprecated unit: ' if dead else 'Unused unit: ' if str(u['resid']) in unused else 'Unit: '
             self.judged[hexid(u['resid'])] = (what == 'Unit: ', what + (u['name'] or u['id']))
             self.site[hexid(u['resid'])] = ('Unit', u['id'])
@@ -301,9 +306,9 @@ def at_risk(site):
     read = lambda *p: json.load(open(os.path.join(site, *p), encoding='utf-8-sig'))
     abilities = read('Data', 'EN', 'Abilities.json') + read('Data', 'GEN', 'LinkedAbilities.json')
     status = {e['slug'] for e in read('Data', 'EN', 'StatusEffects.json')}
-    held = set()
+    held, deprecated = set(), deprecated_passives(site)
     for u in read('Data', 'EN', 'Units.json'):
-        if u['id'] in ('fracture', 'townsman') or any(x['slug'] in DEPRECATED_PASSIVES for x in u['primary_passives']): continue
+        if u['id'] in ('fracture', 'townsman') or any(x['slug'] in deprecated for x in u['primary_passives']): continue
         for k in ('abilities', 'primary_passives', 'secondary_passives') + tuple('medal_rewards_%d' % n for n in range(2, 7)):
             held |= {x['slug'] for x in u.get(k) or []}
     out = {s['id'] for s in read('Data', 'GEN', 'HeroSkillSources.json')['left_out']}
@@ -319,6 +324,14 @@ def at_risk(site):
         kind = 'Status' if a['slug'] in status else 'Active' if 'actionPoints' in a else None
         if kind and re.fullmatch(r'[0-9A-Fa-f]{16}', a['slug']): targets[a['slug'].upper()] = (kind, a['slug'], a['name'])
     return targets
+
+
+def namesakes(site, slugs):
+    """of these status effects, those that share their name with another whose text is not theirs"""
+    texts = collections.defaultdict(lambda: collections.defaultdict(set))
+    for a in json.load(open(os.path.join(site, 'Data', 'EN', 'Abilities.json'), encoding='utf-8-sig')):
+        if a['slug'] in slugs: texts[a['name']][a.get('description')].add(a['slug'])
+    return {s for t in texts.values() if len(t) > 1 for copies in t.values() for s in copies}
 
 
 def main():
@@ -338,14 +351,14 @@ def main():
     texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
     play = InPlay(game, site, alltexts.Texts(game, texts))
     result = play.trace(list(targets))
-    left_out, given_by = [], {}
+    left_out, given_by, twins = [], {}, namesakes(site, {targets[t][1] for t, (alive, why) in result.items() if alive and targets[t][0] == 'Status'})
     order = ('Spell', 'Hero Skill', 'Hero Item', 'Infusion', 'Unit', 'Medal', 'Siege Project', 'Tome', 'Structure')
     for t, (alive, why) in sorted(result.items(), key=lambda x: (targets[x[0]][0], targets[x[0]][2])):
         kind, slug, name = targets[t]
         if args.verbose and alive: print('  in play  %-7s %-32s %s' % (kind, name[:32], '; '.join(why)[:150]))
         if not alive:
             left_out.append({'slug': slug, 'name': name, 'kind': kind, 'why': '; '.join(why[:4]) or 'Nothing gives it'})
-        elif kind == 'Active' and play.givers.get(t):
+        elif (kind == 'Active' or slug in twins) and play.givers.get(t):
             judged = sorted((g for g in play.givers[t] if g[0] != 'Source'), key=lambda g: (order.index(g[0]), g[1]))
             named = sorted((json.loads(g[1]) for g in play.givers[t] if g[0] == 'Source'), key=lambda s: (s['kind'], s['name']))
             given_by[slug] = [{'kind': k, 'id': i} for k, i in judged] + named
@@ -356,7 +369,7 @@ def main():
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
     c = collections.Counter(e['kind'] for e in left_out)
-    print('%d abilities and status effects nothing of the dump holds; left out: %d active, %d status; %d active with what gives them -> %s'
+    print('%d abilities and status effects nothing of the dump holds; left out: %d active, %d status; %d with what gives them -> %s'
           % (len(targets), c['Active'], c['Status'], len(given_by), out))
     for e in left_out: print('  out  %-7s %-32s %s' % (e['kind'], e['name'][:32], e['why'][:160]))
 

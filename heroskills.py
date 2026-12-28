@@ -21,6 +21,8 @@ Writes Data/GEN/HeroSkillSources.json:
     trees     {skill resid: {kind, name, type}}: the skills a class's (kind Class) or a ruler's tree (Ruler) holds, type
               the ruler type when its kind's types have trees of their own (hero_trees)
     affinity  [skill resid]: the skills the empire's affinity offers every hero (affinity_skills)
+    kept_to   {skill resid: [kind of ruler]}: the affinity skills only some rulers can have: the Dragon Lords' and Giant
+              Kings' own Ancient of Earth (kept_to)
     signature {skill resid: affinities}: a signature skill's affinities, "Astral" or "Astral/Chaos" (signature_affinities)
     governors [{name, type, levels}]: the governors a ruler type gives, the others being heroes' (ruler_governors)
 
@@ -334,6 +336,32 @@ def affinity_skills(game):
     return sorted(str(int(s, 16)) for s in game.of_class('THeroSkill') if {g for n, g in refs(fields(game.node(s)).get('Group Link'))} & groups)
 
 
+def kept_to(game, T, affinity):
+    """{skill resid: ["Dragon Lord", "Giant King"]}: of the skills the empire's affinity offers, those only some kinds of
+    ruler can have, by their Hero Requisite Filter: a TUnitRequisite it must have, or one of those it asks for, which the
+    unit of the ruler type's template (its Lord Type Template's Unit Link) has. Skills of the same name and text are told
+    as one (the Dragon Lords' and the Giant Kings' Ancient of Earth)"""
+    order, units = {}, collections.defaultdict(set)
+    for rid in game.of_class('THeroMainTypeCategory'):
+        f = fields(game.node(rid))
+        order[value(f.get('Category Name'))] = (int(value(f.get('DisplayOrder')) or 0), alltexts.plain_name(text_of(T, rid, 'ScreenNameLink')))
+    for rid in game.of_class('THeroMainType'):
+        f = fields(game.node(rid))
+        if value(f.get('Display in Faction Creation')) == 'false' or value(f.get('Category Name')) not in order: continue
+        for n, t in refs(f.get('Lord Type Template')):
+            for m, u in refs(fields(game.node(t)).get('Unit Link')):
+                units[order[value(f.get('Category Name'))]] |= {i for k, i in refs(fields(game.node(u)).get('Requisites'))} if u in game.raw else set()
+    rulers = collections.defaultdict(set)
+    skills = {}
+    for resid in affinity:
+        f = fields(game.node(hexid(resid)))
+        wanted = {i for k in ('Required Requisites', 'Must Have Requisites') for n, i in refs(fields(f.get('Hero Requisite Filter')).get(k))}
+        if not wanted: continue
+        skills[resid] = (msgid(f.get('Screen Name')), msgid(f.get('Screen Description')))
+        rulers[skills[resid]] |= {kind for kind, has in units.items() if wanted & has}
+    return {resid: [name for n, name in sorted(rulers[key])] for resid, key in skills.items() if rulers[key]}
+
+
 def signature_affinities(game, T):
     """{skill resid: "Astral"}: the affinities of a signature skill's Hero Property (its Hero Property Link, a
     THeroAttributeProperty: Astral Property; Astral/Chaos Property, two), each by its own short link's words, joined by
@@ -469,12 +497,13 @@ def main():
     rewards = ambition_rewards(game, T, site)
     classes, rulers, trees = hero_trees(game, T)
     governors = ruler_governors(game, T)
+    affinity = affinity_skills(game)
     out = os.path.join(site, 'Data', 'GEN', 'HeroSkillSources.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
                    'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'skills': sources, 'left_out': left_out,
                    'texts': own_texts, 'unlocked_by': unlocked_by, 'ambition_rewards': rewards, 'classes': classes,
-                   'rulers': rulers, 'trees': trees, 'affinity': affinity_skills(game), 'signature': signature_affinities(game, T),
+                   'rulers': rulers, 'trees': trees, 'affinity': affinity, 'kept_to': kept_to(game, T, affinity), 'signature': signature_affinities(game, T),
                    'governors': governors},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')

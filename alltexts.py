@@ -774,12 +774,11 @@ def build_grouped(texts_of, texts, out, site, libraries, write_icons=True):
     """concept tooltips for the links to a property, unit, equipment... ([hyperlink,GLOBAL.PROPERTIES.BURNING]): the
     resource with that DataStoreTag, its Screen Name, description and icon: "image", the icon resource's id, exported
     to Icons/UnitIcons/<id>.png as abilities.py exports an ability's (Seal of Transference's red seal). Left out where
-    the site already shows the ability of that name (Data/EN/Abilities.json, Data/GEN/ExtraToolTips.json, and
-    LinkedAbilities.json, which abilities.py writes before), whose tooltip has its icon."""
+    the site already shows the ability of that name (Data/EN/Abilities.json, and Data/GEN/LinkedAbilities.json, which
+    abilities.py writes before), whose tooltip has its icon."""
     import abilities as linked_abilities, clbicons  # abilities.py imports this file
     abilities = set()
-    for path in (os.path.join(site, 'Data', 'EN', 'Abilities.json'), os.path.join(site, 'Data', 'GEN', 'ExtraToolTips.json'),
-                 os.path.join(site, 'Data', 'GEN', 'LinkedAbilities.json')):
+    for path in (os.path.join(site, 'Data', 'EN', 'Abilities.json'), os.path.join(site, 'Data', 'GEN', 'LinkedAbilities.json')):
         if os.path.exists(path):
             for a in json.load(open(path, encoding='utf-8-sig')):
                 if isinstance(a, dict) and a.get('name'): abilities.add(a['name'].split('^')[0].strip().lower())

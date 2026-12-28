@@ -29,7 +29,7 @@ DATASETS = [
     'jsonSiegeProjectsLocalized', 'jsonFactionCreation2Localized', 'jsonTomesLocalized', 'jsonEmpireLocalized',
     'jsonStructureUpgradesLocalized', 'jsonHeroAmbitionsLocalized', 'jsonHeroGovernanceLocalized',
     'jsonItemForgeTypesLocalized', 'jsonItemForgeUpgradesLocalized', 'jsonUnitsLocalized', 'jsonAllFromPOLocalized',
-    'jsonConceptTooltipsLocalized', 'jsonExtraTooltips', 'jsonLinkedAbilities', 'jsonSpellBook', 'jsonRelics',
+    'jsonConceptTooltipsLocalized', 'jsonLinkedAbilities', 'jsonSpellBook', 'jsonRelics',
     'jsonPantheon', 'jsonDestinyTraits', 'jsonStatusEffects', 'jsonFreeCities', 'jsonExtraAscendedInfo',
     'jsonStructurePredictions', 'jsonFactionCreation',
 ]
