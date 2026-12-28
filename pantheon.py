@@ -42,7 +42,7 @@ Realm, Astral Deserts, Dead Realm): it isn't written.
 """
 import argparse, collections, datetime, json, os, re, sys
 
-import aow4diff, alltexts, bc7, clbicons, hudimages, tmlicons, tooltips
+import aow4diff, alltexts, clbicons, hudimages, tmlicons, tooltips
 from ancientwonders import GameIcons, text_of
 from citytree import Game, fields, refs, value
 from empiretree import points
@@ -54,20 +54,9 @@ SLOT_KINDS = {'Primary': 'weapon', 'Secondary': 'weapon', 'Head': 'armor', 'Tors
 
 
 # the pictures the Pantheon screen's background (MagicBackgroundV, UI/Game/CustomElements/MagicBackgroundView.xaml) draws:
-# its two swirls and its ember, out of the interface's atlas (hudimages.py), their neighbours' edges cleared
-# (tmlicons.clear_margins). The site's page draws the background with them as the game does (Data/empire.js)
+# its two swirls and its ember, out of the interface's atlas (hudimages.py), cut by
+# tmlicons.cut. The site's page draws the background with them as the game does (Data/empire.js)
 BACKDROP = ('MagicFX_Swirl_A', 'MagicFX_Swirl_B', 'MagicFX_Ember')
-
-
-def straight(rgba):
-    """a picture's colour as a PNG keeps it: the game's has it multiplied by its alpha (premultiplied, as Noesis, the game's
-    interface, takes its pictures: the swirls' colour falls with their alpha, never above it)"""
-    out = bytearray(rgba)
-    for i in range(3, len(out), 4):
-        a = out[i]
-        if 0 < a < 255:
-            for c in range(i - 3, i): out[c] = min(255, (out[c] * 255 + a // 2) // a)
-    return bytes(out)
 
 
 def backdrop(game_dir, folder):
@@ -82,15 +71,8 @@ def backdrop(game_dir, folder):
     for name, lib, number, ident, xaml in want:
         a = found.get((lib, number))
         if not a or ident not in a['images']: continue
-        tex_lib, tex = a['texture']
-        if a['data'] is None: a['data'] = tex_lib.pixels(tex)
         _, x, y, w, h = a['images'][ident]
-        if tex['format'] == clbicons.RGBA:
-            row = tex['width'] * 4
-            rgba = b''.join(a['data'][(y + r) * row + x * 4:(y + r) * row + (x + w) * 4] for r in range(h))
-        else:
-            rgba = bc7.decode(a['data'], tex['width'], tex['height'], x, y, w, h)
-        clbicons.write_png(os.path.join(folder, name + '.png'), w, h, straight(tmlicons.clear_margins(rgba, w, h, a['margins'][ident])))
+        clbicons.write_png(os.path.join(folder, name + '.png'), w, h, tmlicons.cut(a, x, y, w, h, a['margins'][ident]))
         written.append(name)
     return written
 

@@ -147,6 +147,28 @@ def clear_margins(rgba, w, h, margins):
     return bytes(out)
 
 
+def straight(rgba):
+    """a picture's colour as a PNG keeps it. The interface's block-compressed atlases have it multiplied by its alpha
+    (premultiplied): in every one of them no half-transparent pixel's colour is above its alpha, and MagicFX_CosmicCloud_01,
+    a grey cloud, has its alpha for its grey. The icon libraries' single images, 8-bit RGBA (clbicons.py), have it as it is"""
+    out = bytearray(rgba)
+    for i in range(3, len(out), 4):
+        a = out[i]
+        if 0 < a < 255:
+            for c in range(i - 3, i): out[c] = min(255, (out[c] * 255 + a // 2) // a)
+    return bytes(out)
+
+
+def cut(atlas, x, y, w, h, margins=(0, 0, 0, 0)):
+    """the pixels of an image of one of atlases()' atlases, for a PNG: its margins cleared, its colour straight"""
+    lib, tex = atlas['texture']
+    if atlas['data'] is None: atlas['data'] = lib.pixels(tex)
+    if tex['format'] == clbicons.RGBA:
+        row = tex['width'] * 4
+        return clear_margins(b''.join(atlas['data'][(y + r) * row + x * 4:(y + r) * row + (x + w) * 4] for r in range(h)), w, h, margins)
+    return straight(clear_margins(bc7.decode(atlas['data'], tex['width'], tex['height'], x, y, w, h), w, h, margins))
+
+
 def icon_tags(game):
     """[(tag, library, atlas number, image id)] of the game's text icons"""
     out = []
@@ -196,8 +218,7 @@ def main():
     for tag, libname, number, ident in sorted(tags):
         a = found.get((libname, number))
         if not a: missing.append('%s (%s atlas %d)' % (tag, libname, number)); continue
-        lib, tex = a['texture']
-        if a['data'] is None: a['data'] = lib.pixels(tex)
+        tex = a['texture'][1]
         shift = SHIFT.get(libname, 1)
         margins = (0, 0, 0, 0)
         if len(a['images']) == 1:                                  # an atlas of one image (Void Stones)
@@ -210,13 +231,7 @@ def main():
             x, y, w, h = 0, 0, tex['width'], tex['height']      # an atlas of one image
         else:
             missing.append('%s (%s atlas %d has no image records)' % (tag, libname, number)); continue
-        if tex['format'] == clbicons.RGBA:
-            row = tex['width'] * 4
-            rgba = b''.join(a['data'][(y + r) * row + x * 4:(y + r) * row + (x + w) * 4] for r in range(h))
-        else:
-            rgba = bc7.decode(a['data'], tex['width'], tex['height'], x, y, w, h)
-        rgba = clear_margins(rgba, w, h, margins)
-        clbicons.write_png(os.path.join(folder, tag.lower() + '.png'), w, h, rgba)
+        clbicons.write_png(os.path.join(folder, tag.lower() + '.png'), w, h, cut(a, x, y, w, h, margins))
         saved.append(tag.lower())
     own = styled_tags(site)
     rules = ['/* The game\'s text icons the site\'s own stylesheets do not style. Written by aow4_diff_tools/tmlicons.py:',

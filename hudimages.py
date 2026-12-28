@@ -19,7 +19,7 @@ States are separate images (_DEFAULT, _OVER, _DOWN, _SELECTED, _DISABLED).
 """
 import argparse, glob, os, re, sys
 
-import aow4diff, bc7, clbicons, tmlicons
+import aow4diff, clbicons, tmlicons
 
 LINK = re.compile(r'x:Key="([^"]+)"\s+ID="\[([A-Z0-9_]+)\]TXA\\(\d+)\?(\d+)"')
 
@@ -53,15 +53,8 @@ def main():
     for name, lib, number, ident, xaml in wanted:
         a = found.get((lib, number))
         if not a or ident not in a['images']: missing.append(name); continue
-        tex_lib, tex = a['texture']
-        if a['data'] is None: a['data'] = tex_lib.pixels(tex)
         _, x, y, w, h = a['images'][ident]
-        if tex['format'] == clbicons.RGBA:
-            row = tex['width'] * 4
-            rgba = b''.join(a['data'][(y + r) * row + x * 4:(y + r) * row + (x + w) * 4] for r in range(h))
-        else:
-            rgba = bc7.decode(a['data'], tex['width'], tex['height'], x, y, w, h)
-        clbicons.write_png(os.path.join(args.folder, name + '.png'), w, h, rgba)
+        clbicons.write_png(os.path.join(args.folder, name + '.png'), w, h, tmlicons.cut(a, x, y, w, h))
         saved += 1
     print('%d images -> %s' % (saved, args.folder))
     if missing: print('  %d not found in their atlas: %s' % (len(missing), ', '.join(missing)))
