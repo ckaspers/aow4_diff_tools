@@ -3,8 +3,9 @@ live game with a mod on top if one is given.
 
     python pantheon.py --site PATH [--acp MOD.acp | --no-mod]
 
-Writes Data/GEN/PantheonTree.json, and the pictures missing from Icons/PantheonTree/ (an unlock's Icon Link, named by its
-id; a picture already there is kept):
+Writes Data/GEN/PantheonTree.json, the pictures missing from Icons/PantheonTree/ (an unlock's Icon Link, named by its
+id; a picture already there is kept), and those of the Pantheon screen's background missing from Icons/Interface/MagicFX/
+(BACKDROP):
 
     pages   the Pantheon's pages, in the game's order: [{trees: [tree]}]
     tree    {name, dlc, nodes: [node]}: a TPantheonProgressionItemTreeR, the game's name for it ("Pantheon Progression
@@ -34,21 +35,64 @@ id; a picture already there is kept):
                       Sword and Shield"), and its text (what the ruler starts with)
 
 The game's Pantheon screen (PantheonOverviewScreen.xaml) shows a page's trees and the buttons of its pages; the trees name
-no page. The two of the base game do ("Page 0", "Page 1"), and the DLC trees are put on DLC_PAGE, as upstream's
-Pantheon_Tree.json did. Nothing gives an unlock in no tree (the story realms' items, "Frozen Realm - Frost Queen"; Overgrown
+no page. The two of the base game do ("Page 0", "Page 1"), and the DLC trees are put on DLC_PAGE, where the game shows
+them (its screen, 2026-12-28: Page 1 with them counts 190 rewards, 173 + 17), after the base game's tree and in the order
+it shows them, by their DLCs' names (Dragon Lords, Eldritch Realms, Giant Kings). Nothing gives an unlock in no tree (the story realms' items, "Frozen Realm - Frost Queen"; Overgrown
 Realm, Astral Deserts, Dead Realm): it isn't written.
 """
 import argparse, collections, datetime, json, os, re, sys
 
-import aow4diff, alltexts, tooltips
+import aow4diff, alltexts, bc7, clbicons, hudimages, tmlicons, tooltips
 from ancientwonders import GameIcons, text_of
 from citytree import Game, fields, refs, value
 from empiretree import points
 from worldmap import dlc_of, key_of
 
-# the page the DLC trees are on (their names have none): upstream's
+# the page the DLC trees are on (their names have none): the game's first, as its screen shows them
 DLC_PAGE = 0
 SLOT_KINDS = {'Primary': 'weapon', 'Secondary': 'weapon', 'Head': 'armor', 'Torso': 'armor', 'Legs': 'armor', 'Ring': 'trinket', 'Misc': 'trinket'}
+
+
+# the pictures the Pantheon screen's background (MagicBackgroundV, UI/Game/CustomElements/MagicBackgroundView.xaml) draws:
+# its two swirls and its ember, out of the interface's atlas (hudimages.py), their neighbours' edges cleared
+# (tmlicons.clear_margins). The site's page draws the background with them as the game does (Data/empire.js)
+BACKDROP = ('MagicFX_Swirl_A', 'MagicFX_Swirl_B', 'MagicFX_Ember')
+
+
+def straight(rgba):
+    """a picture's colour as a PNG keeps it: the game's has it multiplied by its alpha (premultiplied, as Noesis, the game's
+    interface, takes its pictures: the swirls' colour falls with their alpha, never above it)"""
+    out = bytearray(rgba)
+    for i in range(3, len(out), 4):
+        a = out[i]
+        if 0 < a < 255:
+            for c in range(i - 3, i): out[c] = min(255, (out[c] * 255 + a // 2) // a)
+    return bytes(out)
+
+
+def backdrop(game_dir, folder):
+    """BACKDROP's pictures as <folder>/<name>.png, those missing, their colour as a PNG keeps it (straight); the names
+    written"""
+    missing = [n for n in BACKDROP if not os.path.exists(os.path.join(folder, n + '.png'))]
+    if not missing: return []
+    os.makedirs(folder, exist_ok=True)
+    want = [l for l in hudimages.links(game_dir) if l[0] in missing]
+    found = tmlicons.atlases(game_dir, {l[1] for l in want})
+    written = []
+    for name, lib, number, ident, xaml in want:
+        a = found.get((lib, number))
+        if not a or ident not in a['images']: continue
+        tex_lib, tex = a['texture']
+        if a['data'] is None: a['data'] = tex_lib.pixels(tex)
+        _, x, y, w, h = a['images'][ident]
+        if tex['format'] == clbicons.RGBA:
+            row = tex['width'] * 4
+            rgba = b''.join(a['data'][(y + r) * row + x * 4:(y + r) * row + (x + w) * 4] for r in range(h))
+        else:
+            rgba = bc7.decode(a['data'], tex['width'], tex['height'], x, y, w, h)
+        clbicons.write_png(os.path.join(folder, name + '.png'), w, h, straight(tmlicons.clear_margins(rgba, w, h, a['margins'][ident])))
+        written.append(name)
+    return written
 
 
 def first(f, name):
@@ -151,8 +195,8 @@ def build(game, T, site, icons):
         pages[int(page.group(1)) if page else DLC_PAGE].append({'name': name, 'dlc': dlc_of(game, t), 'nodes': nodes})
     ids = collections.Counter(n['id'] for p in pages.values() for t in p for n in t['nodes'])
     warn += ['two nodes are %s' % k for k, c in ids.items() if c > 1]
-    # the base game's tree first on its page, the DLC trees after it, in the game's order (their ids')
-    return [{'trees': sorted(pages[p], key=lambda t: t['dlc'] is not None)} for p in sorted(pages)], warn
+    # the base game's tree first on its page, the DLC trees after it, as the game's screen has them: by their DLCs' names
+    return [{'trees': sorted(pages[p], key=lambda t: (t['dlc'] is not None, t['dlc'] or ''))} for p in sorted(pages)], warn
 
 
 def main():
@@ -170,6 +214,9 @@ def main():
     texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
     T = alltexts.Texts(game, texts)
     pages, warn = build(game, T, site, GameIcons(game))
+    art = backdrop(cfg['game'], os.path.join(site, 'Icons', 'Interface', 'MagicFX'))
+    warn += ['the background\'s %s is not in the interface\'s atlas' % n for n in BACKDROP
+             if not os.path.exists(os.path.join(site, 'Icons', 'Interface', 'MagicFX', n + '.png'))]
     for w in warn: print('warning:', w)
     out = os.path.join(site, 'Data', 'GEN', 'PantheonTree.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
@@ -179,6 +226,7 @@ def main():
     nodes = [n for p in pages for t in p['trees'] for n in t['nodes']]
     print('%d pages, %d trees, %d unlocks (%s) -> %s' % (len(pages), sum(len(p['trees']) for p in pages), len(nodes),
           ', '.join('%d %s' % (c, k) for k, c in collections.Counter(n['kind'] for n in nodes).most_common()), out))
+    if art: print('the background\'s pictures written: %s' % ', '.join(art))
 
 
 if __name__ == '__main__':
