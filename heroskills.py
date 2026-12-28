@@ -21,8 +21,9 @@ Writes Data/GEN/HeroSkillSources.json:
     trees     {skill resid: {kind, name, type}}: the skills a class's (kind Class) or a ruler's tree (Ruler) holds, type
               the ruler type when its kind's types have trees of their own (hero_trees)
     affinity  [skill resid]: the skills the empire's affinity offers every hero (affinity_skills)
-    kept_to   {skill resid: [kind of ruler]}: the affinity skills only some rulers can have: the Dragon Lords' and Giant
-              Kings' own Ancient of Earth (kept_to)
+    kept_to   {skill resid: [ruler]}: the affinity and signature skills only some rulers are offered, by kind or type of
+              ruler: the Dragon Lords' and Giant Kings' own Ancient of Earth (kept_to), a Giant King's runes, the Frost
+              Giant King's Grand Cascading Rune, the Chaos Dragon's Chaos Transformation (signature_rulers)
     signature {skill resid: affinities}: a signature skill's affinities, "Astral" or "Astral/Chaos" (signature_affinities)
     governors [{name, type, levels}]: the governors a ruler type gives, the others being heroes' (ruler_governors)
 
@@ -37,7 +38,8 @@ import argparse, collections, datetime, json, os, re, sys
 
 import aow4diff, alltexts, tooltips
 from ancientwonders import text_of, adventure_categories, adventure_category, site_events, story_events
-from citytree import Game, fields, msgid, hexid, refs, value
+from citytree import Game, fields, msgid, hexid, refs, tags, value
+from factions import allows, shared_filters
 from spells import holders, unit_has, happening_events, GENERAL_TRAIT_TEXT
 from tomes import bonus_trait_kinds
 
@@ -362,6 +364,74 @@ def kept_to(game, T, affinity):
     return {resid: [name for n, name in sorted(rulers[key])] for resid, key in skills.items() if rulers[key]}
 
 
+def signature_rulers(game, T, site):
+    """({skill resid: ["Frost Giant King"]}, [skill resid]): the signature skills only some rulers are offered, and those no
+    ruler is. A ruler type's Lord Type Template has a signature skill path: at levels 4, 8, 12 and 16 a tag filter each,
+    which lets through the skills with the right tags (a skill's Tag Set: a tag set by name, or tags of its own). So a
+    Giant King is offered the runes, and of the Grand Cascading Rune's four copies the one of their element, tagged
+    GrandRune.GrandFrostRune; an Eldritch Sovereign and an Elder Vampire their own (2026-12-29, the maintainer: "I believe
+    the 4 Cascading Runes are tied to the Giant King types."). A Dragon Lord's background has a template with a path of
+    its own: a Chaos Dragon is offered the Chaos Transformation and their own copy of each breath, whose Frostbreath alone
+    turns Burning into Ghostfire. Copies the site shows as one (same name, text, affinity and abilities) are told as one.
+    Named by the kind of ruler if all of it are offered the skill ("Giant King"), "Dragon Lord except Shadow Dragon" if all
+    but one of several are, else each. One of the path heroes share with the Champions and Wizard Kings is everyone's: not
+    listed"""
+    shared = shared_filters(game)
+
+    def held(skill):
+        f = fields(fields(game.node(skill)).get('Tag Set'))
+        return set(tags(f.get('field_1')) or []) | {t for n, r in refs(f.get('TagSetLink')) if r in game.raw for t in tags(fields(game.node(r)).get('Name')) or []}
+
+    def path_of(node):
+        for n, t in refs(node):
+            for m, path in refs(fields(fields(game.node(t)).get('Signature Hero Skill Path')).get('SignatureHeroSkillPathResourceLink')): return path
+
+    def offers(path):
+        entries = fields(fields(fields(game.node(path)).get('Path')).get('Path Settings')).get('Entries')
+        filters = [fields(e).get('Tag Filter') for e in (entries[1] if entries and entries[0] == 'l' else [])]
+        return {s for s, has in skills.items() if any(allows(shared, x, has) for x in filters)}
+    order = lambda rid, field: int(value(fields(game.node(rid)).get(field)) or 0)
+    name = lambda rid: plain(alltexts.plain_name(text_of(T, rid, 'Screen Name')))
+    skills = {s: held(s) for s in game.of_class('TSignatureHeroSkill')}
+    kinds = {value(fields(game.node(r)).get('Category Name')): r for r in game.of_class('THeroMainTypeCategory')}
+    backgrounds = collections.defaultdict(list)
+    for rid in sorted(game.of_class('THeroTraitProperty'), key=lambda r: (order(r, 'Display Order'), r)):
+        f = fields(game.node(rid))
+        if value(f.get('Category')) != 'Background': continue
+        for n, t in refs(f.get('Main Type Link')): backgrounds[t].append((name(rid).split(': ')[-1].strip(), path_of(f.get('Lord Type Template'))))
+    # {kind: {ruler: path}}: a kind's types, or the backgrounds of one whose paths are not its own
+    rulers = collections.defaultdict(dict)
+    for rid in sorted(game.of_class('THeroMainType'), key=lambda r: (order(r, 'Display order'), r)):
+        f = fields(game.node(rid))
+        kind = value(f.get('Category Name'))
+        if value(f.get('Display in Faction Creation')) == 'false' or kind not in kinds: continue
+        path = path_of(f.get('Lord Type Template'))
+        rulers[kind].update({n: p for n, p in backgrounds[rid] if p and p != path} or {name(rid): path})
+    offered = {path: offers(path) for its in rulers.values() for path in its.values() if path}
+    everyone = {s for kind in ('ASCENDED_MORTAL', 'WIZARD_KING') for path in rulers[kind].values() for s in offered[path]}
+    cards = collections.defaultdict(list)
+    affinities = signature_affinities(game, T)
+    for s in json.load(open(os.path.join(site, 'Data', 'EN', 'HeroSkills.json'), encoding='utf-8-sig')):
+        if s['type'] != 'signature' or hexid(s['resid']) not in skills: continue
+        cards[s['name'], s.get('description'), affinities.get(str(s['resid'])), tuple(a['slug'] for a in s.get('abilities') or [])].append(hexid(s['resid']))
+    out, none = {}, []
+    for copies in cards.values():
+        names = []
+        for kind in sorted(rulers, key=lambda k: order(kinds[k], 'DisplayOrder')):
+            its = rulers[kind]
+            by = [r for r, path in its.items() if path and offered[path] & set(copies)]
+            others = [r for r in its if r not in by]
+            whole = alltexts.plain_name(text_of(T, kinds[kind], 'ScreenNameLink'))
+            if not others: names.append(whole)
+            elif len(others) == 1 and len(by) > 2: names.append('%s except %s' % (whole, others[0]))
+            else: names += by
+        for s in copies:
+            if s in everyone: continue
+            if names: out[str(int(s, 16))] = names
+            else: none.append(str(int(s, 16)))
+    return dict(sorted(out.items(), key=lambda kv: int(kv[0]))), none
+
+
 def signature_affinities(game, T):
     """{skill resid: "Astral"}: the affinities of a signature skill's Hero Property (its Hero Property Link, a
     THeroAttributeProperty: Astral Property; Astral/Chaos Property, two), each by its own short link's words, joined by
@@ -498,12 +568,19 @@ def main():
     classes, rulers, trees = hero_trees(game, T)
     governors = ruler_governors(game, T)
     affinity = affinity_skills(game)
+    kept = kept_to(game, T, affinity)
+    signature_kept, none = signature_rulers(game, T, site)
+    kept.update(signature_kept)
+    lost = {s['id'] for s in left_out}
+    skills = json.load(open(os.path.join(site, 'Data', 'EN', 'HeroSkills.json'), encoding='utf-8-sig'))
+    for s in skills:
+        if str(s['resid']) in none and s['id'] not in lost: print('  %s (%s): a signature skill no ruler is offered' % (s['name'], s['resid']))
     out = os.path.join(site, 'Data', 'GEN', 'HeroSkillSources.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
                    'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'skills': sources, 'left_out': left_out,
                    'texts': own_texts, 'unlocked_by': unlocked_by, 'ambition_rewards': rewards, 'classes': classes,
-                   'rulers': rulers, 'trees': trees, 'affinity': affinity, 'kept_to': kept_to(game, T, affinity), 'signature': signature_affinities(game, T),
+                   'rulers': rulers, 'trees': trees, 'affinity': affinity, 'kept_to': kept, 'signature': signature_affinities(game, T),
                    'governors': governors},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')

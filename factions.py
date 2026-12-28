@@ -67,6 +67,38 @@ SELECT_TYPE = 'INTERFACE@TEXT@SELECT_TYPE'
 def bare(s): return re.sub(r'\s+', ' ', re.sub(r'<[^>]*>|\[/?hyperlink[^\]]*\]', '', s or '')).strip()
 
 
+def allows(shared, node, held):
+    """whether a tag filter lets a thing with these tags through; None where it has no conditions. shared: the filters it can
+    name ("uses 'Giant Kings - Grand Rune - Frost - TagFilter'"), by name (shared_filters)"""
+    if not node or node[0] != 'f' or not node[1]: return None
+    uses = re.match(r"uses '(.*)'$", node[1][0])
+    if uses: return allows(shared, shared[uses[1]], held)
+    return passes(node[1], held)
+
+
+def passes(lines, held):
+    """a group's line and its conditions; a group among them holds all that follow it (the only one, and the last, in
+    every filter read here: the Eldritch Sovereign's classes, not DEFUNCT and one or more of the four casters). A tag is
+    held as it is ("Contains"), not by one under it: that is the editor's "Contains inherited" (a Fire Giant King is offered
+    GrandRune and GrandRune.GrandFireRune, not GrandRune.GrandFrostRune)"""
+    checks = []
+    for i, line in enumerate(lines[1:], 1):
+        m = re.match(r"(NOT )?Contains( inherited)? '([^']*)'", line)
+        if m: checks.append(any(t == m[3] or m[2] and t.startswith(m[3] + '.') for t in held) != bool(m[1]))
+        elif line.removeprefix('NOT ') in GROUPS:
+            checks.append(passes(lines[i:], held))
+            break
+        else: raise ValueError('a tag filter condition not known here: %s' % line)
+    checks = [c for c in checks if c is not None]
+    if not checks: return None
+    return GROUPS[lines[0].removeprefix('NOT ')](checks) != lines[0].startswith('NOT ')
+
+
+def shared_filters(game):
+    """the tag filters other filters name, by name"""
+    return {game.name(r): next((v for v in fields(game.node(r)).values() if v and v[0] == 'f'), None) for r in game.of_class('TETagFilterResource')}
+
+
 class Factions:
     def __init__(self, game, texts, old, dump, pictures):
         self.game, self.texts, self.T = game, texts, alltexts.Texts(game, texts)
@@ -74,7 +106,7 @@ class Factions:
         self.out, self.warn, self.templates = [], [], {}
         self.classed = {}
         for r in game.raw: self.classed.setdefault(game.cls(r), []).append(r)
-        self.shared_filters = {game.name(r): next((v for v in self.f(r).values() if v and v[0] == 'f'), None) for r in self.of('TETagFilterResource')}
+        self.shared_filters = shared_filters(game)
 
     def of(self, cls): return self.classed.get(cls, [])
 
@@ -210,27 +242,7 @@ class Factions:
             if not any(e['id'] == id_ for e in self.out): self.warn.append('%s: a reading of no Vision known here' % id_)
 
     # ---- what can't go together ----
-    def allows(self, node, held):
-        """whether a tag filter lets a thing with these tags through; None where it has no conditions"""
-        if not node or node[0] != 'f' or not node[1]: return None
-        uses = re.match(r"uses '(.*)'$", node[1][0])
-        if uses: return self.allows(self.shared_filters[uses[1]], held)
-        return self.passes(node[1], held)
-
-    def passes(self, lines, held):
-        """a group's line and its conditions; a group among them holds all that follow it (the only one, and the last, in
-        every filter read here: the Eldritch Sovereign's classes, not DEFUNCT and one or more of the four casters)"""
-        checks = []
-        for i, line in enumerate(lines[1:], 1):
-            m = re.match(r"(NOT )?Contains '([^']*)'", line)
-            if m: checks.append(any(t == m[2] or t.startswith(m[2] + '.') for t in held) != bool(m[1]))
-            elif line.removeprefix('NOT ') in GROUPS:
-                checks.append(self.passes(lines[i:], held))
-                break
-            else: raise ValueError('a tag filter condition not known here: %s' % line)
-        checks = [c for c in checks if c is not None]
-        if not checks: return None
-        return GROUPS[lines[0].removeprefix('NOT ')](checks) != lines[0].startswith('NOT ')
+    def allows(self, node, held): return allows(self.shared_filters, node, held)
 
     def incompatible(self):
         """{'form_groups', 'incompatible'} of TraitExtras.json, and each culture's and sub-culture's list"""

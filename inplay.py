@@ -50,7 +50,7 @@ from spells import holders
 
 # a reference under these fields names a thing without giving it
 NOT_GIVING = re.compile(r'Filter|Forbidden|Immun|Opposing|Type Link|Tooltip|Blocked|Overriding|Instant Expire|Requisite|'
-                        r'Condition|Exclu|Incompatib|Dispel|Prerequisite|Required|Must|Icon|FX|Visuali|Counter')
+                        r'Condition|Exclu|Incompatib|Dispel|Prerequisite|Required|Unlock Requirement|Supercede|Must|Icon|FX|Visuali|Counter')
 NOT_GIVERS = {'TFXResource', 'TGCALayerResource', 'TGameIconR', 'TDefaultGameConceptDescriptionResource', 'TGCNoesisTMLIconTag'}
 # not "Dummy": a property with no mechanics of its own is one, and the game gives it (the Forgotten Temple's souls' Doomed)
 UNUSED = re.compile(r'DISABLED|\bDisabled\b|Invalid|INVALID|\bUnused\b|UNUSED|DEPRECATED|Deprecated|\bTEST\b|\bTest\b|'
@@ -188,11 +188,15 @@ class InPlay:
 
     def namers(self, rid):
         """what the website has in play that names a resource's DataStoreTag, the whole tag, in its data (but its own
-        parts): a way the game gives it that isn't by id (a Forbidden Tome signature skill's abilities)"""
+        parts): a way the game gives it that isn't by id (a Forbidden Tome signature skill's abilities). Not what has the
+        same tag itself: the Ritualist's Reclaiming Attacks took the place and the tag of the old Overflowing Restoration
+        (HS_OVERFLOWING_RESTORATION), which no tree holds, and doesn't give its Restore (Overflowing) (the maintainer,
+        2026-12-29: "It most definitely doesn't come from Reclaiming Attacks...")"""
         tag = value(fields(self.game.node(rid)).get('DataStoreTag'))
         if not tag: return []
         word, own = re.compile(rb'(?<![A-Za-z0-9_])' + re.escape(tag.encode()) + rb'(?![A-Za-z0-9_])'), self.descendants(rid) | {rid}
-        return [r for r, (ok, _) in self.judged.items() if ok and r in self.game.raw and r not in own and word.search(self.game.raw[r])]
+        return [r for r, (ok, _) in self.judged.items() if ok and r in self.game.raw and r not in own and word.search(self.game.raw[r])
+                and value(fields(self.game.node(r)).get('DataStoreTag')) != tag]
 
     def above(self, rid):
         """what a resource names that holds it: a unit's dynamic property data names its group, and gives its properties
