@@ -1,11 +1,12 @@
-"""The game's text icons ([casusbelli/], [unitHero/], [badRelation/], ...) for an aow4db-style website: an image for
-each and a style for each the site's own stylesheets lack, read from the live game with a mod on top if one is given.
+"""The game's text icons ([casusbelli/], [unitHero/], [badRelation/], ...) for an aow4db-style website: an image and a
+style for each the site's own stylesheets lack, read from the live game with a mod on top if one is given.
 
     python tmlicons.py --site PATH [--acp MOD.acp | --no-mod]
 
-Writes <site>/Icons/TML/<tag>.png for every icon tag the game has, and <site>/Style/tmlicons.css: a rule for each
-tag no other stylesheet of the site styles (a page shows a tag without a rule as nothing). A tag the site already
-styles by hand keeps its own look.
+Writes <site>/Style/tmlicons.css, a rule for each of the game's icon tags no other stylesheet of the site styles (a page
+shows a tag without a rule as nothing), and <site>/Icons/TML/<tag>.png for each of those and for one a page or script of
+the site names by its path (Icons/TML/mod.png). A tag the site already styles by hand keeps its own look, and gets no
+image (all of them did until 2026-12-29: 119 pictures no page asked for).
 
 Where the game keeps them: a text icon is a TGCNoesisTMLIconTag, its tag and an Image: "[<LIBRARY>]TXA\\<n>", the
 atlas's name and the image's id in it. LIBRARY is a content library's own name, the first string of its table
@@ -199,6 +200,16 @@ def styled_tags(site):
     return tags
 
 
+def named_images(site):
+    """the tags whose image the site's pages, scripts or stylesheets name by its path (Icons/TML/rs_crystal.png)"""
+    names = set()
+    for part in ('Data/*.js', 'Data/src/*.js', 'HTML/*.html', '*.html', 'Style/*.css'):
+        for p in glob.glob(os.path.join(site, part)):
+            if os.path.basename(p).lower() == 'tmlicons.css': continue
+            names |= {m.lower() for m in re.findall(r'Icons/TML/([\w-]+)\.png', open(p, encoding='utf-8', errors='replace').read())}
+    return names
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--site', help='the website\'s folder (default: "site" in config.json)')
@@ -214,7 +225,10 @@ def main():
     found = atlases(cfg['game'], {lib for t, lib, n, i in tags})
     folder = os.path.join(site, 'Icons', 'TML')
     os.makedirs(folder, exist_ok=True)
-    saved, missing = [], []
+    own = styled_tags(site)
+    # the images shown: a tag's that gets its rule here, one a misspelt tag's rule shows, one named by its path
+    shown = named_images(site) | {tag for alias, tag in ALIAS.items() if alias not in own}
+    saved, missing, written = [], [], 0
     for tag, libname, number, ident in sorted(tags):
         a = found.get((libname, number))
         if not a: missing.append('%s (%s atlas %d)' % (tag, libname, number)); continue
@@ -231,9 +245,10 @@ def main():
             x, y, w, h = 0, 0, tex['width'], tex['height']      # an atlas of one image
         else:
             missing.append('%s (%s atlas %d has no image records)' % (tag, libname, number)); continue
-        clbicons.write_png(os.path.join(folder, tag.lower() + '.png'), w, h, cut(a, x, y, w, h, margins))
         saved.append(tag.lower())
-    own = styled_tags(site)
+        if tag.lower() in own and tag.lower() not in shown: continue
+        clbicons.write_png(os.path.join(folder, tag.lower() + '.png'), w, h, cut(a, x, y, w, h, margins))
+        written += 1
     rules = ['/* The game\'s text icons the site\'s own stylesheets do not style. Written by aow4_diff_tools/tmlicons.py:',
              '   do not edit, a rule in another stylesheet takes a tag over. */']
     styles = {tag: tag for tag in set(saved) - own}
@@ -242,7 +257,8 @@ def main():
         rules.append('%s {\n    max-height: 20px;\n    top: 3px;\n    content: url(/evolved/Icons/TML/%s.png);\n    position: relative;\n}' % (tag, styles[tag]))
     with open(os.path.join(site, 'Style', 'tmlicons.css'), 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(rules) + '\n')
-    print('%d icons -> %s; %d styled in Style/tmlicons.css, %d by the site itself' % (len(saved), folder, len(set(saved) - own), len(set(saved) & own)))
+    print('%d of %d icons -> %s; %d styled in Style/tmlicons.css, %d by the site itself' % (
+        written, len(saved), folder, len(set(saved) - own), len(set(saved) & own)))
     if missing: print('  %d tags whose image the game no longer has: %s' % (len(missing), ', '.join(missing)))
 
 

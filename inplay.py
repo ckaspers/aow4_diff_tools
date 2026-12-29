@@ -85,7 +85,7 @@ class InPlay:
         self.judged, self.site = {}, {}
         unused, deprecated = {r for r, e in read('Data', 'GEN', 'UnitExtras.json').items() if e.get('unused')}, deprecated_passives(site)
         for u in read('Data', 'EN', 'Units.json'):
-            dead = u['id'] in ('fracture', 'townsman') or any(x['slug'] in deprecated for x in u['primary_passives'])
+            dead = any(x['slug'] in deprecated for x in u['primary_passives'])
             what = 'Deprecated unit: ' if dead else 'Unused unit: ' if str(u['resid']) in unused else 'Unit: '
             self.judged[hexid(u['resid'])] = (what == 'Unit: ', what + (u['name'] or u['id']))
             self.site[hexid(u['resid'])] = ('Unit', u['id'])
@@ -311,8 +311,9 @@ def at_risk(site):
     abilities = read('Data', 'EN', 'Abilities.json') + read('Data', 'GEN', 'LinkedAbilities.json')
     status = {e['slug'] for e in read('Data', 'EN', 'StatusEffects.json')}
     held, deprecated = set(), deprecated_passives(site)
+    unused = {r for r, e in read('Data', 'GEN', 'UnitExtras.json').items() if e.get('unused')}
     for u in read('Data', 'EN', 'Units.json'):
-        if u['id'] in ('fracture', 'townsman') or any(x['slug'] in deprecated for x in u['primary_passives']): continue
+        if str(u['resid']) in unused or any(x['slug'] in deprecated for x in u['primary_passives']): continue
         for k in ('abilities', 'primary_passives', 'secondary_passives') + tuple('medal_rewards_%d' % n for n in range(2, 7)):
             held |= {x['slug'] for x in u.get(k) or []}
     out = {s['id'] for s in read('Data', 'GEN', 'HeroSkillSources.json')['left_out']}

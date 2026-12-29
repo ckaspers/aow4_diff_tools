@@ -78,8 +78,8 @@ menhirs'...
 
 Unused: nothing in the game fields the unit, no resource holds its id and none but a unit names its DataStoreTag (a
 unit category names units by it), or it is one of citytree.py's UNUSED_UNITS (the maintainer's: the Ram Warship and
-Ballista Warship, which the Shipyard and the Grand Wharf would unlock; and the Townsman and the Fracture, which the site
-never listed). Nothing holds the Siege Trebuchet (its figure
+Ballista Warship, which the Shipyard and the Grand Wharf would unlock; and the Townsman, a story event's face, and the
+Fracture, a marker on a region's map). Nothing holds the Siege Trebuchet (its figure
 is the Ballista; the Onager, Siege Catapult, has the Trebuchet's and is what Construct Onagers fields) or the Siege
 Vehicle Ballista, nor the class base units, the old Naga units and the formation tests, which the site's own lists
 hide too (the "DEPRECATED UNIT!" passive).

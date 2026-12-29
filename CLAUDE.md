@@ -158,8 +158,9 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   already lists; the Silver Seas' Oceanic happenings' outro events (Mating Season: Seamare, Nimu, Kraken...); story
   realm scripts; or nothing. Beast Trainer and Friend of Ogres (`THeroTraitProperty`) grant some but nothing gives them.
   `UNUSED_UNITS` (from the maintainer): units a structure unlocks that no player can get (the Shipyard's Ram Warship). Two more were
-  the site's own typed list until 2026-12-29: the Townsman (only shown and talked about in story events) and the Fracture, which a player does meet
-  (the Crackling Mesa's enemy, Echoes of The Fracturing), left out until the maintainer says.
+  the site's own typed list until 2026-12-29: the Townsman (only shown and talked about in story events) and the Fracture, the rift itself on the
+  Crackling Mesa's map (`TSR_CracklingMesa.rpk`): a marker from a "Map Actor" unit pool that sets off the region's events as an army comes near ("Fractures
+  Approached"), never fought (the enemy there is the Unmaker with fractured beasts). The maintainer never saw it as a unit: it stays hidden.
 - What a city can recruit goes by the unit's tier too: its `TTierResource` (Tier Resource Link) has a Required City Tier (2, 3, 4, and 4 for tier 5; none for
   tier 1), INTERFACE@TEXT's "Recruitable in cities with Town Hall {RequiredCityTier}". `unit_tiers`, `town_halls` write it per town hall. The halls' own
   "Tier 2 - Unit Unlock" and "Tier 3 - Unit Unlock" properties are held by nothing else.
@@ -192,7 +193,7 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   same only when the two copies' scripts match (a diff of copy against copy). `mark_unmerged` runs on each
   side. Viewer: `compare_template.html` (its own page, not `template.html`).
 - `citytree.py` standalone: city tree links for the website (`Game` = game + mod packs +
-  overrides, `build` → roots, cultures, structures; `structure_extras`, `trait_units`, `skill_units`, `unobtainable`, `improvements`, `town_halls` → StructurePredictions.json).
+  overrides, `build` → roots, cultures, structures; `structure_extras`, `trait_units`, `skill_units`, `unobtainable`, `improvements`, `town_halls`, `cultures` (`structure_cultures`), `only_replaced` (the plain Town Hall II-IV, no city's, into `unobtainable`) → StructurePredictions.json).
   `build` reads from the game what it told by names until 2026-12-23 (the maintainer: "Let's move on to the City Tree"; the
   output's buildings, sections, rows and variants unchanged): a throne building is in the `affinity` row when it needs an
   Affinity (`RequiredHeroAttributeDefinitionLink`, a `THeroAttributeDefinition` whose Requisites hold Affinity Requisite;
@@ -292,15 +293,16 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   unit names (a set is a `TUnitSet` by SetName, or a unit by its DataStoreTag), and its Sub Categories' (`category_sets`,
   every category of a name summed, sub-categories' in turn; 2026-12-14): the game draws from them all, and only Totem of the
   Wild's, Conjure Animal's and Reincarnate's categories have any (the totem's pool is its 4 animals and every land's Summon
-  Wild Animal list; Reincarnate's effects narrow theirs by a tier requisite). `build_pools` (all_spawnsets_strategic.json,
-  also ancientwonders.py's defenders) reads a pool entry's inline tag filter only when it names one unit by the unit's
+  Wild Animal list; Reincarnate's effects narrow theirs by a tier requisite). `build_pools` (ancientwonders.py's
+  defenders; the site's all_spawnsets_strategic.json, which no page read, until 2026-12-29) reads a pool entry's inline tag filter only when it names one unit by the unit's
   own tag (`unit_of_filter`: only Unit Logic Tag Book Contains, the units holding them in their Tags or their Unit Type
   Provider's, which gives the combat roles, share one name, one tag theirs alone, a tag's children counted). The game
   names DLC units in base game pools so (Logic.DLC11.Seamare), and on 2026-12-10 switched 11 more entries from Unit to
   this: 76 entries resolve, all to the unit the entry is named for. The rest stay dropped (the 2026-11-16 decision):
   role and group tags (Scout + CultureBaseUnit matched the Surveyor alone in Tags), Modularity tags, NOT and One or More.
   Tag-found units come after the ones a pool names, so an event text's enemy stays a pool's own unit.
-- `tmlicons.py` standalone: the game's text icons for the website (`Icons/TML`, `Style/tmlicons.css`); `bc7.py`
+- `tmlicons.py` standalone: the game's text icons for the website (`Style/tmlicons.css`, and `Icons/TML`: since 2026-12-29 only the pictures that sheet, a
+  misspelt tag's rule or a page's path shows, not those of tags the site styles itself); `bc7.py`
   decodes their BC7 atlases. A tag's image id is the atlas record's id + 2 in TML_ICONS, + 1 elsewhere (checked
   against the images' names; the reason is not known). A record's fields 14 and 15 are the image's empty margins
   (left/top, right/bottom, each minus twice its fraction of the box): `clear_margins` clears them, and a small piece

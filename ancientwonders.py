@@ -17,7 +17,7 @@ stories, a set's tag is what its Exposition event checks on entering, and the Af
                   aftermath {title, text, options}
     options       text, kind (the button's type), costs and rewards [[resource, level]], adds and removes (enchantment
                   keys), gains (properties given to units), check {affinity, header, success, failure, failure_adds}
-    enchantments  key -> name, description, positive, icon (file name in Icons/CombatEnchantments/)
+    enchantments  key -> name, description, icon (file name in Icons/CombatEnchantments/)
 
 A story is written as if your leader enters: the game's own variant of the text for that, so it says "you" and rarely
 needs a name. What only play decides is worded generally and marked <eventColor>: "your Hero", a defender's name.
@@ -396,7 +396,7 @@ def build(game, T, site, texts):
         if key not in enchantments:
             enchantments[key] = {'name': alltexts.plain_name(text_of(T, rid, 'Screen Name')),
                                  'description': text_of(T, rid, 'Description'),
-                                 'positive': value(f.get('Is Positive')) == 'true', 'icon': icon_of(rid, key)}
+                                 'icon': icon_of(rid, key)}
             if not enchantments[key]['icon']: warn.append('%s: no icon' % key)
         return key
     def keys(rids): return list(dict.fromkeys(k for k in map(enchant, rids) if k))

@@ -8,8 +8,8 @@ Data/EN/StructureUpgrades.json and Data/EN/Tomes.json, and writes Data/GEN/CityT
 it StructurePredictions.json: the resids of every structure whose Show Prediction is off, each one's Help Text, the
 units each structure unlocks, and those each society trait (traits, by the dump's trait id) and hero skill (skills) unlocks,
 the structures no player can get (unobtainable, {resid: why}), the province improvements by the game's kinds and the
-lines an income picker starts (improvements: the Province Improvements page's tabs, see improvements()), and the unit tiers
-each town hall lets its city recruit (town_halls, see unit_tiers()).
+lines an income picker starts (improvements: the Province Improvements page's tabs, see improvements()), the unit
+tiers each town hall lets its city recruit (town_halls, see unit_tiers()), and whose each culture's building is (cultures).
 The site folder is --site, else config.json's "site". The mod is --acp, else the first .acp in the
 Mods folder; --no-mod (or no mod installed) reads the game alone.
 
@@ -543,11 +543,12 @@ def build(game, site, off):
     return {'roots': roots_out, 'lines': lines, 'affinities': affinities(game), 'cultures': [{k: v for k, v in c.items() if k != 'rank'} for c in ordered], 'structures': out}, warn, B
 
 
-# what the data doesn't tell: units no player can get, though a structure still unlocks them (from the maintainer), and two the
-# site never listed (typed in its Search.js until 2026-12-29): the Townsman, whom story events only show and talk about, and
-# the Fracture, which a player does meet, as the enemy of the Crackling Mesa (Rise from Ruin): out until the maintainer says
+# what the data doesn't tell: units no player can get, though a structure still unlocks them (from the maintainer), and two that
+# are no units to a player (typed in the site's Search.js until 2026-12-29): the Townsman, whom story events only show and talk
+# about, and the Fracture, the rift itself on the Crackling Mesa (Rise from Ruin): a marker standing on the region's map, which
+# sets off its events as an army comes near. What one fights there is the Unmaker and the fractured beasts
 UNUSED_UNITS = {'ram_warship': 'Not in use (the Shipyard unlocks it)', 'ballista_warship': 'Not in use (the Grand Wharf unlocks it)',
-                'townsman': 'Only the face of story events', 'fracture': 'An enemy of the Crackling Mesa, not listed so far'}
+                'townsman': 'Only the face of story events', 'fracture': 'The rift on the Crackling Mesa\'s map, a marker for its events'}
 # structures no player can get, by the dump's id, though the data can't tell it (2026-12-23, the maintainer: "leave Magic Ruins
 # out of Search"): Magic Ruins is what pillaging a Magic Victory structure leaves, which no player can build, but its operation
 # (Operation: Pillage Magic Victory Structure) says what it pillages in a script
@@ -607,6 +608,34 @@ def town_halls(game, site):
     return dict(sorted(out.items(), key=lambda x: int(x[0])))
 
 
+def structure_cultures(data):
+    """{resid: [[a culture's name, its sub-culture's], ...]} (msgids): whose a city building is, from the tree's cultures. The
+    culture alone where all its sub-cultures have the building (Feudal's Castle), else each that has it (Feudal, Monarchy)"""
+    by_key = {c['key']: c for c in data['cultures']}
+    subs = {}
+    for c in data['cultures']:
+        if c['parent']: subs.setdefault(c['parent'], set()).add(c['key'])
+    out = {}
+    for s in data['structures']:
+        keys, named = set(s.get('cultures') or ()), []
+        for k in s.get('cultures') or ():
+            parent = by_key[k]['parent']
+            who = [by_key[k]['name']] if not parent or subs[parent] <= keys else [by_key[parent]['name'], by_key[k]['name']]
+            if parent and len(who) == 1: who = [by_key[parent]['name']]
+            if who not in named: named.append(who)
+        if named: out[s['resid']] = named
+    return dict(sorted(out.items(), key=lambda x: int(x[0])))
+
+
+def only_replaced(data):
+    """the resids of the generic buildings a culture has its own in place of that are not on the tree themselves, as no city
+    type lists them and nothing unlocks them: no city builds them. The plain Town Hall II, III and IV, named as Feudal's,
+    with an income no player's has; every culture has its own (Search showed one card of an id until 2026-12-29, Feudal's,
+    so they never came up)"""
+    on_tree = {s['resid'] for s in data['structures']}
+    return list(dict.fromkeys(r for s in data['structures'] for r in s.get('replaces') or () if r not in on_tree))
+
+
 def structure_extras(game, site):
     """what the dump leaves out of every structure (sector upgrades too):
     hidden  resids of those whose Show Prediction is off: the game shows their description alone, without the
@@ -646,6 +675,7 @@ def unobtainable(game, site):
       Teleporter improvement; the Magic Victory structures, its Seeds, Roots and Hearts, 2026-12-23 the maintainer:
       "Seeds/Roots/Hearts are all old mechanics", a Magic Victory now being won by binding Gold Ancient Wonders and casting
       an Age spell)
+    - a generic building cultures have their own in place of and no city can build itself (only_replaced, added by main())
     - one of UNOBTAINABLE, the maintainer's, which the data can't tell: Magic Ruins, what pillaging a Magic Victory structure
       leaves, as its operation says what it pillages in a script
     The ids are found in the resources' raw data (spells.holders), as a script's links aren't decoded."""
@@ -782,11 +812,15 @@ def main():
     hidden, help_texts, unlocks = structure_extras(game, site)
     traits, skills = trait_units(game, site), skill_units(game, site)
     kinds, halls = improvements(game, site, off), town_halls(game, site)
+    dumped = {str(e['resid']) for e in json.load(open(os.path.join(site, 'Data', 'EN', 'StructureUpgrades.json'), encoding='utf-8-sig'))}
+    off.update({r: 'Every culture builds its own' for r in only_replaced(data) if r in dumped})
+    off = dict(sorted(off.items(), key=lambda x: int(x[0])))
     pred = os.path.join(os.path.dirname(out), 'StructurePredictions.json')
     with open(pred, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({k: data[k] for k in ('generated', 'build', 'mod')} | {'hidden': hidden, 'help': help_texts, 'units': unlocks,
                                                                        'traits': traits, 'skills': skills, 'unobtainable': off,
-                                                                       'improvements': kinds, 'town_halls': halls},
+                                                                       'improvements': kinds, 'town_halls': halls,
+                                                                       'cultures': structure_cultures(data)},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
     print('%d structures with Show Prediction off, %d with a help text; units unlocked by %d structures, %d society traits, %d hero skills;'

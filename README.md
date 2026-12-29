@@ -220,16 +220,16 @@ Run it after `update_site.bat`. It takes about a minute.
 Sets, repeats kept as they weigh the chances) with the names of each set's units. A category names a
 `TUnitSet` by its SetName or a unit by its DataStoreTag. Summon spells such as Call Greater Animal show
 their spawn chances from it, so they follow the mod: upstream's copy has the vanilla game's lists.
-It also writes `Data/GEN/all_spawnsets_strategic.json`, every `TUnitPool` (the units an event or a
-world-map spawner fields): its units by Screen Name, and the tag filters, unit upgrades and heroes it draws on.
+It also reads every `TUnitPool` (the units an event or a world-map spawner fields) for `ancientwonders.py`'s defenders
+(`build_pools`): its units by Screen Name, and the tag filters, unit upgrades and heroes it draws on.
 An entry whose own tag filter names a single unit by that unit's own tag (`Contains 'Logic.DLC11.Seamare'`, as the
 game adds DLC units to base game pools) counts as that unit; other filters written in an entry are left out.
 
 ## Text icons for a website
 
-`tmlicons.py` writes the game's text icons (`[casusbelli/]`, `[unitHero/]`, `[badRelation/]`...) to the site's
-`Icons/TML/<tag>.png`, and `Style/tmlicons.css` with a rule for each tag the site's own stylesheets don't style
-(and for a few misspelt tags the texts use, such as `bindingfragment`). Each `TGCNoesisTMLIconTag` names an atlas,
+`tmlicons.py` writes `Style/tmlicons.css` with a rule for each of the game's text icons (`[casusbelli/]`, `[unitHero/]`,
+`[badRelation/]`...) the site's own stylesheets don't style (and for a few misspelt tags the texts use, such as
+`bindingfragment`), and the pictures of those, and of any the site names by its path, to `Icons/TML/<tag>.png`. Each `TGCNoesisTMLIconTag` names an atlas,
 `[<LIBRARY>]TXA\<n>`, and an image id in it; the atlases are BC7 textures in `TML_Icons.clb`, `Diplomacy_Icons.clb`
 and `UnitypeIcons.clb`, decoded by `bc7.py` (standard library only).
 
@@ -261,7 +261,8 @@ from the live game with the mod on top. It holds only links (resource ids, cultu
 the site's own `StructureUpgrades.json`, `Tomes.json` and `all.json` supply names, icons and texts.
 Beside it, `StructurePredictions.json` holds what the dump leaves out of structures (Show Prediction off, Help Text)
 and the units that structures (`units`, by resid), society traits (`traits`) and hero skills (`skills`) let cities draft,
-and the unit tiers each town hall lets its city recruit (`town_halls`).
+the unit tiers each town hall lets its city recruit (`town_halls`) and whose a city building is, a culture's or a
+sub-culture's (`cultures`).
 
 Run it after copying a new DUMPALL dump into the site. Give the site's folder with `--site`, or set
 `"site"` in `config.json`. It reads the mod as released on top of the game (Steam's Workshop copy of the first mod in your Mods folder), as every step of `update_site.bat` does; `--acp`

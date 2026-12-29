@@ -15,7 +15,6 @@ Writes Data/GEN/HeroItemSources.json:
                Faction Mount     the mount a faction's heroes ride: a form's, a form trait's, a Pantheon unlock's
                Blueprint         a Pantheon hero origin's Item Forge blueprint (name: the origin)
                Ancient Wonder, Cosmic Happening, Oceanic Happening, Quest, Event, World Crisis   a story event's reward
-    unsourced  [{id, name, tier}]: the items nothing gives
     infusions  {upgrade id: {kind, ...}}: what unlocks each Item Forge upgrade of the dump that the forge doesn't offer by itself
                ("Is Unlockable by default" off). kind:
                Pantheon          a Pantheon unlock adds it to the forge (name: the unlock)
@@ -241,7 +240,7 @@ def build(game, T, site):
     for i in items:
         found = sources.get(rid_of[i['id']])
         if found: out[i['id']] = sorted(found.values(), key=lambda x: (x['kind'], x['name']))
-        else: unsourced.append({'id': i['id'], 'name': i['name'], 'tier': i['tier_numerals']})
+        else: unsourced.append(('%s %s' % (i['name'], i['tier_numerals'] or '')).strip())
     return out, unsourced, infusions, unknown
 
 
@@ -342,10 +341,11 @@ def main():
     forge_types, infusion_types = forge_kinds(game, T, site)
     if args.verbose:
         for k, n in sorted(unknown.items()): print('  not a source:', k)
+        for n in unsourced: print('  nothing gives:', n)
     out = os.path.join(site, 'Data', 'GEN', 'HeroItemSources.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
-                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'items': items, 'unsourced': unsourced,
+                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'items': items,
                    'infusions': infusions, 'forge_types': forge_types, 'infusion_types': infusion_types}, f, indent=1, ensure_ascii=False)
         f.write('\n')
     kinds = collections.Counter(v['kind'] for v in infusions.values())

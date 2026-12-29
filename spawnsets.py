@@ -1,6 +1,6 @@
-"""Unit categories and unit pools for an aow4db-style website (Data/GEN/all_spawnsets.json, and the world map's
-unit pools in Data/GEN/all_spawnsets_strategic.json, see build_pools): which unit sets a summon spell, an
-event or a spawner can pick from, read from the live game with a mod on top if one is given.
+"""Unit categories for an aow4db-style website (Data/GEN/all_spawnsets.json): which unit sets a summon spell, an
+event or a spawner can pick from, read from the live game with a mod on top if one is given. The world map's unit
+pools are read here too (build_pools), for ancientwonders.py.
 
     python spawnsets.py --site PATH [--out PATH] [--acp MOD.acp | --no-mod]
 
@@ -121,9 +121,9 @@ def unit_of_filter(lines, carriers):
 
 
 def build_pools(game, texts):
-    """all_spawnsets_strategic.json: every TUnitPool (the units an event or a spawner on the world map fields) as
-    {"pool": its name, "units": the units' Screen Names, "others": what else it draws from}. units are those the pool
-    names, then those an inline tag filter names by a unit's own tag (unit_of_filter): mostly DLC units added to a base
+    """the world map's unit pools, for ancientwonders.py's defenders (a file of the site's too, which no page ever read,
+    until 2026-12-29): every TUnitPool (the units an event or a spawner on the world map fields) as {"pool": its name,
+    "units": the units' Screen Names, "others": what else it draws from}. units are those the pool names, then those an inline tag filter names by a unit's own tag (unit_of_filter): mostly DLC units added to a base
     game pool, so the first unit, which ancientwonders.py's event texts call the enemy, stays one the pool names
     (Secret Temple: the Sun Priest, not the Golden Dragon its tag filter adds). others are the tag filter resources'
     names ("All Fiends (Accursed + Infernal) Units"), unit upgrades and "Hero" for a generated hero; a race
@@ -176,12 +176,6 @@ def main():
     game = Game(cfg, acp)
     texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
     data, unknown = build(game, texts)
-    pools = build_pools(game, texts)
-    ppath = os.path.join(site, 'Data', 'GEN', 'all_spawnsets_strategic.json')
-    with open(ppath, 'w', encoding='utf-8', newline='\n') as f:
-        json.dump(pools, f, indent=1, ensure_ascii=False)
-        f.write('\n')
-    print('%d unit pools -> %s' % (len(pools), ppath))
     out = args.out or os.path.join(site, 'Data', 'GEN', 'all_spawnsets.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(data, f, indent=1, ensure_ascii=False)
