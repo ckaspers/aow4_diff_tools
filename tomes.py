@@ -23,6 +23,16 @@ Writes Data/GEN/TomeExtras.json:
                         siege project (Empire Bonuses: Mentorship, Dragon Infusion; a skill standing for several spells),
                         found by its Screen Name among the TGridSkills whose Group Link is the tome; written to
                         Icons/TomeSkillIcons/<icon>.png, where missing
+        requirement     what the empire's affinities must be for it to be offered (affinity_requirement): a list of which
+                        any one will do, {"of": [affinities], "value": n, "any": k}: k of them at n or more (the Tome of the
+                        Goddess of Nature: Nature 8; the Tome of the Cosmos: all six at 2, or any three at 6), or {"of":
+                        [affinities], "total": n}: n together (a tome of two affinities). None on one that asks for none
+                        (tiers I and II)
+    tiers       {tier: {"tomes": n, "most": n}}: how many tomes an empire has before it is offered a tier's (tome_tiers)
+                and the most it can have of the tier (tier V: 1)
+    waivers     {trait id: {tier: {"of", "value", "any"}}}: a trait that has its empire offered a tier's tomes whatever they
+                require, once its affinities are so (Empire of the Cosmos: tier III with 1 of each of the six, IV with 2, V
+                with 3)
     ascensions  {hero skill id: [tome ids]}: the tomes of an Ascension, one of which the empire must have researched for its
                 heroes to be offered it: each TPlayerEmpireHeroBonusTrait but a Secret Spell (`bonus_trait_kinds`: one whose
                 filter names an artifact token's tag), its Hero Skills (the dump's
@@ -35,7 +45,7 @@ Writes Data/GEN/TomeExtras.json:
 import argparse, collections, datetime, json, os, re, struct, sys
 
 import aow4diff, tooltips
-from citytree import Game, fields, refs, value, hexid, tags, msgid
+from citytree import Game, fields, refs, names, value, hexid, tags, msgid
 from spells import holders
 from unitextras import screen_text, subculture_givers
 
@@ -106,6 +116,80 @@ def bonus_trait_kinds(game):
     return out
 
 
+def affinity_tags(game):
+    """{affinity definition: the empire's text icon of it (empirearcana)}, as a tome's affinities are written"""
+    out = {}
+    for r in game.of_class('THeroAttributeDefinition'):
+        f = fields(game.node(r))
+        if 'Affinity Requisite' in names(f.get('Requisites')):
+            out[r] = next(value(fields(game.node(i)).get('field_3')) for n, i in refs(f.get('Empire TML Icon Link')))
+    return out
+
+
+def entries(node):
+    """the entries of a list object ({CurID, Entries})"""
+    got = fields(node).get('Entries')
+    return [fields(e) for e in (got[1] if got and got[0] == 'l' else [])]
+
+
+def affinity_requirement(game, rid, affinities, warn):
+    """a tome's requirement (its Unlock Settings), a list of which any one will do: 'Must Have Attributes' and 'Required
+    Attributes' name the affinities and what each must be; 'Must Have X Attributes' how many of those named, or of all if
+    none is, must have a value; 'Total Required Attributes' what those named must be together. One entry but for the Tome of
+    the Cosmos, whose two are alternatives"""
+    out = []
+    for e in entries(fields(game.node(rid)).get('Unlock Settings')):
+        mode, number = value(e.get('Mode')), lambda k: int(value(e.get(k)) or 0)
+        named = [fields(v) for v in (e.get('Values') or ('l', []))[1]]
+        of = [affinities[i] for v in named for n, i in refs(v.get('Attribute'))]
+        if mode in ('Must Have Attributes', 'Required Attributes') and len({value(v.get('Value')) for v in named}) == 1:
+            out.append({'of': of, 'value': int(value(named[0].get('Value'))), 'any': len(of)})
+        elif mode == 'Must Have X Attributes': out.append({'of': of or sorted(affinities.values()), 'value': number('Value'), 'any': number('Num Attributes')})
+        elif mode == 'Total Required Attributes': out.append({'of': [affinities[i] for n, i in refs(e.get('Attributes'))], 'total': number('Value')})
+        else: warn.append('%s: a requirement of another shape, left out: %s' % (game.name(rid), mode))
+    return out
+
+
+def tome_tiers(game):
+    """{tier: {tomes, most}}: the tomes an empire has before a tier is offered. Research goes by chapters, a tome chosen at
+    each, the starting tome the first's; the SkillGrid Global Settings name the tier each chapter adds, by its requisite
+    (Chapter 3: Tome - Tier II Requisite, so two tomes before it). most: the tier's Max Groups (tier V's 1)"""
+    tier_of, out = {}, {}
+    for r in game.of_class('TGridSkillGroupTier'):
+        f = fields(game.node(r))
+        number = int(value(f.get('Tier Number')) or 1)
+        if not number: continue    # the "Default Tier"
+        for n, i in refs(f.get('Tier Requisite')): tier_of[i] = number
+        most = value(f.get('Max Groups'))
+        out[number] = {'most': int(most)} if most else {}
+    settings = fields(game.node(game.of_class('TSkillGridSettings')[0]))
+    for chapter, c in enumerate(entries(fields(settings.get('Chapter Settings')).get('Chapters'))):
+        for e in entries(c.get('Tier Settings')):
+            for n, i in refs(e.get('Tier Requisite')): out[tier_of[i]].setdefault('tomes', chapter)
+    return {str(k): out[k] for k in sorted(out)}
+
+
+def tier_waivers(game, site, texts, affinities, warn):
+    """{trait id: {tier: {of, value, any}}}: the traits holding a TSideAttributeProperty (its Side Properties the empire's once
+    all its affinities, 'All Attributes', are at the Required Affinity Value) that gives a
+    TSideIgnoreGridSkillGroupRequirementsProperty (Ignore Attributes, of a tier's tomes)"""
+    ids = {t['name'].strip(): t['id'] for t in json.load(open(os.path.join(site, 'Data', 'EN', 'Traits.json'), encoding='utf-8-sig'))}
+    out = {}
+    for r in game.of_class('TSideAttributeProperty'):
+        f = fields(game.node(r))
+        ignored = [fields(game.node(i)) for n, i in refs(f.get('Side Properties')) if i in game.raw and game.cls(i) == 'TSideIgnoreGridSkillGroupRequirementsProperty']
+        for g in ignored:
+            if value(g.get('Ignore Attributes')) != 'true' or value(f.get('Mode')) != 'All Attributes':
+                warn.append('%s: a waiver of another shape, left out' % game.name(r))
+                continue
+            tier = value(fields(game.node(refs(g.get('Tier Filter'))[0][1])).get('Tier Number'))
+            for holder in holders(game, [r]).get(r, ()):
+                if game.cls(holder) != 'TRaceTrait': continue
+                out.setdefault(ids[screen_text(game, texts, holder)], {})[tier] = {
+                    'of': sorted(affinities.values()), 'value': int(value(f.get('Required Affinity Value'))), 'any': len(affinities)}
+    return {k: dict(sorted(v.items())) for k, v in sorted(out.items())}
+
+
 def build(game, site, texts, write_icon=lambda link: link[0][1]):
     read = lambda *p: json.load(open(os.path.join(site, *p), encoding='utf-8-sig'))
     dumped = {hexid(t['resid']): t for t in read('Data', 'EN', 'Tomes.json') if t['id']}
@@ -133,9 +217,12 @@ def build(game, site, texts, write_icon=lambda link: link[0][1]):
             name = screen_text(game, texts, s)
             if g in dumped and name: grid[g].setdefault(name, refs(f.get('Large Icon Link')))
 
+    affinities = affinity_tags(game)
     for r, t in dumped.items():
         if r not in game.raw: continue
         e, tg = {}, tome_tags[r]
+        requirement = affinity_requirement(game, r, affinities, warn)
+        if requirement: e['requirement'] = requirement
         points = casting_points(game, r, warn)
         if points: e['casting_points'] = points
         if tome_kind(tg): e['kind'] = tome_kind(tg)
@@ -175,7 +262,7 @@ def build(game, site, texts, write_icon=lambda link: link[0][1]):
         for n, s in refs(f.get('Hero Skills')):
             if s in skills: ascensions[skills[s]] = [t['id'] for t in found]
             else: warn.append('%s gives %s, which the dump has not' % (name, n))
-    return {'tomes': out, 'ascensions': ascensions}, warn
+    return {'tomes': out, 'tiers': tome_tiers(game), 'waivers': tier_waivers(game, site, texts, affinities, warn), 'ascensions': ascensions}, warn
 
 
 def main():
@@ -208,6 +295,7 @@ def main():
     print('  casting points: %s' % '; '.join('%s (%d)' % kv for kv in points.items()))
     print('  kinds: %s' % ', '.join('%s %d' % kv for kv in sorted(collections.Counter(e['kind'] for e in tomes.values() if 'kind' in e).items())))
     print('  cultures: %s' % '; '.join(sorted('%s %s' % (e['culture'], e.get('sub_culture', '-')) for e in tomes.values() if 'culture' in e)))
+    print('  tiers: %s; waived by %s' % (data['tiers'], ', '.join(data['waivers'])))
     print('  skill icons: %s' % ', '.join('%s (%s)' % (n, t) for t, e in tomes.items() for n in e.get('skill_icons', {})))
     print('  %d Ascensions, %d tomes' % (len(data['ascensions']), len({t for v in data['ascensions'].values() for t in v})))
     for w in warn: print('  ', w)

@@ -6,6 +6,7 @@ Node shapes (tuples, so they compare cheaply):
   ('v', text)          a value, already formatted
   ('r', name, id)      a reference to another resource
   ('t', tags)          a tag set (sorted tuple of tag names)
+  ('f', lines)         a tag filter, a line a condition (a FilterLines: its tree has them in their groups)
   ('x', bytes)         bytes the decoder cannot read
 """
 import os, struct, re
@@ -120,6 +121,14 @@ def carry_gone(db, old_path):
         if g: db['_gone'] = g
         else: db.pop('_gone', None)
     return db
+
+class FilterLines(tuple):
+    """a tag filter's lines, compared as a tuple; tree: its conditions in their groups (Decoder.filter_tree), or None"""
+    def __new__(cls, lines, tree=None):
+        self = super().__new__(cls, lines)
+        self.tree = tree
+        return self
+
 
 class Decoder:
     def __init__(self, schema, older=()):
@@ -289,8 +298,27 @@ class Decoder:
             if n is not None: return n
         return None
 
+    def filter_tree(self, nodes):
+        """a tag filter's conditions as the groups they are in: (mode, inverted, tag, children). A node's field 3 is its
+        place: its index, its parent's, its next sibling's and its first child's (-1: none; so in all 10,677 filters
+        checked, 2026-12-29)"""
+        places = [struct.unpack('<4i', it[3]) if len(it.get(3, b'')) == 16 else None for it in nodes]
+        if None in places: return None
+
+        def at(i):
+            it, kids, child = nodes[i], [], places[i][3]
+            while 0 <= child < len(nodes) and len(kids) < len(nodes):
+                kids.append(at(child))
+                child = places[child][2]
+            tag = try_record(it[0]) if it.get(0) not in (None, b'\x00') else None
+            name = rtext(dict(tag)[2]) if tag and 2 in dict(tag) else None
+            mode = struct.unpack('<I', it[1])[0]
+            return self.TF_MODES.get(mode, 'mode %d' % mode), it.get(2) not in (None, b'\x00'), name, kids
+        return at(0)
+
     def tagfilter(self, r):
-        """a tag filter as one line per condition: ('f', lines)"""
+        """a tag filter as one line per condition: ('f', lines), its lines a FilterLines whose tree has them in their
+        groups (the lines alone don't tell two groups side by side from one in the other)"""
         b = b''
         for f, x in r:
             n = self.filter_nodes(x)
@@ -317,7 +345,7 @@ class Decoder:
             m = self.TF_MODES.get(mode, 'mode %d' % mode)
             if inv: m = 'NOT ' + m
             out.append(m + ((" '%s'" % name) if name else '') + (('   [%s]' % book) if book else ''))
-        return ('f', tuple(out))
+        return ('f', FilterLines(out, self.filter_tree(n) if n else None))
 
     # ---- values --------------------------------------------------------
     def value(self, b, slot, pm=None):

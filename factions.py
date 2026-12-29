@@ -73,25 +73,19 @@ def allows(shared, node, held):
     if not node or node[0] != 'f' or not node[1]: return None
     uses = re.match(r"uses '(.*)'$", node[1][0])
     if uses: return allows(shared, shared[uses[1]], held)
-    return passes(node[1], held)
+    return passes(node[1].tree, held)
 
 
-def passes(lines, held):
-    """a group's line and its conditions; a group among them holds all that follow it (the only one, and the last, in
-    every filter read here: the Eldritch Sovereign's classes, not DEFUNCT and one or more of the four casters). A tag is
-    held as it is ("Contains"), not by one under it: that is the editor's "Contains inherited" (a Fire Giant King is offered
-    GrandRune and GrandRune.GrandFireRune, not GrandRune.GrandFrostRune)"""
-    checks = []
-    for i, line in enumerate(lines[1:], 1):
-        m = re.match(r"(NOT )?Contains( inherited)? '([^']*)'", line)
-        if m: checks.append(any(t == m[3] or m[2] and t.startswith(m[3] + '.') for t in held) != bool(m[1]))
-        elif line.removeprefix('NOT ') in GROUPS:
-            checks.append(passes(lines[i:], held))
-            break
-        else: raise ValueError('a tag filter condition not known here: %s' % line)
-    checks = [c for c in checks if c is not None]
+def passes(condition, held):
+    """a condition of a filter's tree (decode.py's filter_tree): a group's by its conditions, one without any left out
+    (None). A tag is held as it is ("Contains"), not by one under it: that is the editor's "Contains inherited" (a Fire Giant
+    King is offered GrandRune and GrandRune.GrandFireRune, not GrandRune.GrandFrostRune)"""
+    mode, inverted, tag, conditions = condition
+    if mode in ('Contains', 'Contains inherited'):
+        return any(t == tag or mode != 'Contains' and t.startswith(tag + '.') for t in held) != inverted
+    checks = [c for c in (passes(x, held) for x in conditions) if c is not None]
     if not checks: return None
-    return GROUPS[lines[0].removeprefix('NOT ')](checks) != lines[0].startswith('NOT ')
+    return GROUPS[mode](checks) != inverted
 
 
 def shared_filters(game):

@@ -23,9 +23,11 @@ Writes Data/GEN/HeroSkillSources.json:
     affinity  [skill resid]: the skills the empire's affinity offers every hero (affinity_skills)
     kept_to   {skill resid: [ruler]}: the affinity and signature skills only some rulers are offered, by kind or type of
               ruler: the Dragon Lords' and Giant Kings' own Ancient of Earth (kept_to), a Giant King's runes, the Frost
-              Giant King's Grand Cascading Rune, the Chaos Dragon's Chaos Transformation (signature_rulers)
+              Giant King's Grand Cascading Rune, the Dragon Lords' Transformations (signature_rulers)
     signature {skill resid: affinities}: a signature skill's affinities, "Astral" or "Astral/Chaos" (signature_affinities)
     governors [{name, type, levels}]: the governors a ruler type gives, the others being heroes' (ruler_governors)
+    builder   {points, rulers, needs_all, no_line}: what the Hero Builder goes by: every ruler's starting skills and the
+              signature skills they are offered at each level, a dragon's breaths (hero_builder)
 
 The dump's skills (Data/EN/HeroSkills.json) are in a class's or ruler's skill tree (a THeroSkillTreeR holds them), signature
 skills (offered by the hero's property), affinity skills (offered by the empire's affinity: nothing holds their id), or
@@ -38,6 +40,7 @@ import argparse, collections, datetime, json, os, re, sys
 
 import aow4diff, alltexts, tooltips
 from ancientwonders import text_of, adventure_categories, adventure_category, site_events, story_events
+from affinityattacks import DAMAGE
 from citytree import Game, fields, msgid, hexid, refs, tags, value
 from factions import allows, shared_filters
 from spells import holders, unit_has, happening_events, GENERAL_TRAIT_TEXT
@@ -364,51 +367,94 @@ def kept_to(game, T, affinity):
     return {resid: [name for n, name in sorted(rulers[key])] for resid, key in skills.items() if rulers[key]}
 
 
-def signature_rulers(game, T, site):
-    """({skill resid: ["Frost Giant King"]}, [skill resid]): the signature skills only some rulers are offered, and those no
-    ruler is. A ruler type's Lord Type Template has a signature skill path: at levels 4, 8, 12 and 16 a tag filter each,
-    which lets through the skills with the right tags (a skill's Tag Set: a tag set by name, or tags of its own). So a
-    Giant King is offered the runes, and of the Grand Cascading Rune's four copies the one of their element, tagged
-    GrandRune.GrandFrostRune; an Eldritch Sovereign and an Elder Vampire their own (2026-12-29, the maintainer: "I believe
-    the 4 Cascading Runes are tied to the Giant King types."). A Dragon Lord's background has a template with a path of
-    its own: a Chaos Dragon is offered the Chaos Transformation and their own copy of each breath, whose Frostbreath alone
-    turns Burning into Ghostfire. Copies the site shows as one (same name, text, affinity and abilities) are told as one.
-    Named by the kind of ruler if all of it are offered the skill ("Giant King"), "Dragon Lord except Shadow Dragon" if all
-    but one of several are, else each. One of the path heroes share with the Champions and Wizard Kings is everyone's: not
-    listed"""
-    shared = shared_filters(game)
-
-    def held(skill):
-        f = fields(fields(game.node(skill)).get('Tag Set'))
-        return set(tags(f.get('field_1')) or []) | {t for n, r in refs(f.get('TagSetLink')) if r in game.raw for t in tags(fields(game.node(r)).get('Name')) or []}
-
-    def path_of(node):
-        for n, t in refs(node):
-            for m, path in refs(fields(fields(game.node(t)).get('Signature Hero Skill Path')).get('SignatureHeroSkillPathResourceLink')): return path
-
-    def offers(path):
-        entries = fields(fields(fields(game.node(path)).get('Path')).get('Path Settings')).get('Entries')
-        filters = [fields(e).get('Tag Filter') for e in (entries[1] if entries and entries[0] == 'l' else [])]
-        return {s for s, has in skills.items() if any(allows(shared, x, has) for x in filters)}
+def ruler_kinds(game, T):
+    """[(name, {ruler: Ruler})]: the kinds of ruler in the game's order, each with the rulers a player can make of it: its
+    ruler types (Champion; the four Giant Kings), or a type's backgrounds when they have signature skills of their own (the
+    six dragons of the Dragon Lord). A Ruler is {main, template, loadouts}: its THeroMainType, its Lord Type Template and
+    the loadouts it can have. Those are its template's (a dragon's), or else those the game unlocks along with the type's
+    backgrounds (a TPropertyUnlockSettings holds both: a Storm Giant King's axes, warhammers and obelisks)"""
     order = lambda rid, field: int(value(fields(game.node(rid)).get(field)) or 0)
     name = lambda rid: plain(alltexts.plain_name(text_of(T, rid, 'Screen Name')))
-    skills = {s: held(s) for s in game.of_class('TSignatureHeroSkill')}
+    template = lambda f: next((t for n, t in refs(f.get('Lord Type Template')) if t in game.raw), None)
+    of = lambda rid, field: [i for n, i in refs(fields(game.node(rid)).get(field))]
     kinds = {value(fields(game.node(r)).get('Category Name')): r for r in game.of_class('THeroMainTypeCategory')}
-    backgrounds = collections.defaultdict(list)
+    backgrounds, type_of = collections.defaultdict(list), {}
     for rid in sorted(game.of_class('THeroTraitProperty'), key=lambda r: (order(r, 'Display Order'), r)):
         f = fields(game.node(rid))
         if value(f.get('Category')) != 'Background': continue
-        for n, t in refs(f.get('Main Type Link')): backgrounds[t].append((name(rid).split(': ')[-1].strip(), path_of(f.get('Lord Type Template'))))
-    # {kind: {ruler: path}}: a kind's types, or the backgrounds of one whose paths are not its own
-    rulers = collections.defaultdict(dict)
+        for n, t in refs(f.get('Main Type Link')):
+            backgrounds[t].append((name(rid).split(': ')[-1].strip(), template(f)))
+            type_of[rid] = t
+    unlocked = collections.defaultdict(list)
+    for rid in game.of_class('TPropertyUnlockSettings'):
+        for t in {type_of[b] for b in of(rid, 'Leader Backgrounds') if b in type_of}: unlocked[t] += of(rid, 'Hero Loadouts')
+    out = collections.defaultdict(dict)
     for rid in sorted(game.of_class('THeroMainType'), key=lambda r: (order(r, 'Display order'), r)):
         f = fields(game.node(rid))
         kind = value(f.get('Category Name'))
         if value(f.get('Display in Faction Creation')) == 'false' or kind not in kinds: continue
-        path = path_of(f.get('Lord Type Template'))
-        rulers[kind].update({n: p for n, p in backgrounds[rid] if p and p != path} or {name(rid): path})
-    offered = {path: offers(path) for its in rulers.values() for path in its.values() if path}
-    everyone = {s for kind in ('ASCENDED_MORTAL', 'WIZARD_KING') for path in rulers[kind].values() for s in offered[path]}
+        own = {}
+        for n, t in backgrounds[rid]:
+            if signature_path(game, t) not in (None, signature_path(game, template(f))): own.setdefault(n, t)
+        for n, t in (own or {name(rid): template(f)}).items():
+            loadouts = [i for m, i in alltexts.all_refs(game.node(t)) if i in game.raw and game.cls(i) == 'TLoadoutLordPerk'] if own else unlocked[rid]
+            out[kind][n] = {'main': rid, 'template': t, 'loadouts': loadouts}
+    return [(alltexts.plain_name(text_of(T, kinds[k], 'ScreenNameLink')), out[k]) for k in sorted(out, key=lambda k: order(kinds[k], 'DisplayOrder'))]
+
+
+def signature_path(game, template):
+    """the TSignatureHeroSkillPathResource of a Lord Type Template, or None"""
+    if not template: return None
+    for m, path in refs(fields(fields(game.node(template)).get('Signature Hero Skill Path')).get('SignatureHeroSkillPathResourceLink')): return path
+
+
+def loadout_skills(game, ruler):
+    """the hero skills each of a ruler's loadouts gives: [{skill}]"""
+    return [{i for n, i in refs(fields(game.node(l)).get('Hero Skills'))} for l in ruler['loadouts']]
+
+
+def signature_slots(game, ruler, shared, skills):
+    """[(level, {skill})]: the signature skills a ruler is offered at each level of their path (4, 8, 12 and 16). Its tag
+    filter at that level lets through the skills with the right tags (skills: {skill: its tags}); and one that requires a
+    skill no player picks, but some rulers' loadouts give, is offered to those alone, being hidden while locked. Each dragon
+    has its own such skill, "Base Dragon - Order", which its own copies of the breaths and of Primal Dragon require
+    (2026-12-29, the maintainer: "Every Dragon type has the Primal option.")"""
+    given = set().union(*loadout_skills(game, ruler))
+    entries = fields(fields(fields(game.node(signature_path(game, ruler['template']))).get('Path')).get('Path Settings')).get('Entries')
+
+    def open_to(skill):
+        requirements = fields(game.node(skill)).get('Unlock Requirements')
+        nodes = [requirements] + [game.node(i) for n, i in refs(fields(requirements).get('UnlockSettingsResourceLink')) if i in game.raw]
+        needs = {i for node in nodes for e in unlock_entries(node) for n, i in refs(e.get('Base Hero Skill'))}
+        return all(i in given for i in needs if game.cls(i) != 'TSignatureHeroSkill')
+    return [(int(value(fields(e).get('Level'))), {s for s, has in skills.items() if allows(shared, fields(e).get('Tag Filter'), has) and open_to(s)})
+            for e in (entries[1] if entries and entries[0] == 'l' else [])]
+
+
+def signature_tags(game):
+    """{signature skill: its tags}, its Tag Set's: a tag set by name, or tags of its own"""
+    def held(skill):
+        f = fields(fields(game.node(skill)).get('Tag Set'))
+        return set(tags(f.get('field_1')) or []) | {t for n, r in refs(f.get('TagSetLink')) if r in game.raw for t in tags(fields(game.node(r)).get('Name')) or []}
+    return {s: held(s) for s in game.of_class('TSignatureHeroSkill')}
+
+
+def signature_rulers(game, T, site, kinds):
+    """({skill resid: ["Frost Giant King"]}, [skill resid]): the signature skills only some rulers are offered, and those no
+    ruler is (signature_slots; kinds: ruler_kinds'). A Giant King is offered the runes, and of the Grand Cascading Rune's
+    four copies the one of their element, tagged GrandRune.GrandFrostRune; an Eldritch Sovereign and an Elder Vampire their
+    own (2026-12-29, the maintainer: "I believe the 4 Cascading Runes are tied to the Giant King types."). Every Dragon Lord
+    is offered the six Aspects, Transformations and Elders, and their own copy of Primal Dragon and of each breath, whose
+    Frostbreath alone turns a Chaos Dragon's Burning into Ghostfire. Copies the site shows as one (same name, text, affinity
+    and abilities) are told as one. Named by the kind of ruler if all of it are offered the skill ("Giant King"), "Dragon Lord
+    except Shadow Dragon" if all but one of several are, else each. One of the path heroes share with the Champions and
+    Wizard Kings is everyone's: not listed"""
+    shared, skills = shared_filters(game), signature_tags(game)
+    offered = {(kind, r): set().union(*(s for level, s in signature_slots(game, ruler, shared, skills))) for kind, its in kinds for r, ruler in its.items()}
+    paths = collections.defaultdict(set)
+    for kind, its in kinds:
+        for r, ruler in its.items(): paths[signature_path(game, ruler['template'])].add(kind)
+    everyone = {s for kind, its in kinds for r, ruler in its.items() if len(paths[signature_path(game, ruler['template'])]) > 1 for s in offered[kind, r]}
     cards = collections.defaultdict(list)
     affinities = signature_affinities(game, T)
     for s in json.load(open(os.path.join(site, 'Data', 'EN', 'HeroSkills.json'), encoding='utf-8-sig')):
@@ -417,19 +463,193 @@ def signature_rulers(game, T, site):
     out, none = {}, []
     for copies in cards.values():
         names = []
-        for kind in sorted(rulers, key=lambda k: order(kinds[k], 'DisplayOrder')):
-            its = rulers[kind]
-            by = [r for r, path in its.items() if path and offered[path] & set(copies)]
+        for kind, its in kinds:
+            by = [r for r in its if offered[kind, r] & set(copies)]
             others = [r for r in its if r not in by]
-            whole = alltexts.plain_name(text_of(T, kinds[kind], 'ScreenNameLink'))
-            if not others: names.append(whole)
-            elif len(others) == 1 and len(by) > 2: names.append('%s except %s' % (whole, others[0]))
+            if not others: names.append(kind)
+            elif len(others) == 1 and len(by) > 2: names.append('%s except %s' % (kind, others[0]))
             else: names += by
         for s in copies:
             if s in everyone: continue
             if names: out[str(int(s, 16))] = names
             else: none.append(str(int(s, 16)))
     return dict(sorted(out.items(), key=lambda kv: int(kv[0]))), none
+
+
+def tree_skills(game, tree):
+    """a THeroSkillTreeR's skills: [(skill or None, [the places in this list its lines go to])]"""
+    nodes = fields(game.node(tree)).get('Nodes')
+    out = []
+    for node in nodes[1] if nodes and nodes[0] == 'l' else []:
+        f = fields(node)
+        lines = f.get('Connections')
+        skill = refs(f.get('GetSkillLink'))
+        out.append((skill[0][1] if skill else None, [int(value(fields(c).get('NodeIndex')) or 0) for c in (lines[1] if lines and lines[0] == 'l' else [])]))
+    return out
+
+
+def hero_builder(game, T, site, kinds, trees):
+    """what the Hero Builder goes by, which it had typed in until 2026-12-29 (the maintainer: "Let's move on to
+    Builds/Planners."):
+
+        points      the skill points of a hero at the most levels: one a level (Skill Points Per Level) from level 2, a level
+                    for each experience threshold of the Global Hero Settings (19: to level 20)
+        rulers      [{ruler, type, free, refund, start, slots, breaths}], and last a hero who isn't the ruler (ruler "Hero",
+                    with lacks): the rulers of ruler_kinds, a kind whose rulers are all offered the same told as one (the
+                    Elder Vampire's Pureblood and Hybrid)
+            free        the skills it starts with that can't be refunded and cost no point: those of its unit (a Champion's
+                        Command) or in all its loadouts (Enthralling Presence)
+            refund      true if it starts with one that can be, and so has a point more: a loadout's, whichever it is (a
+                        Giant King's by the weapon, an Eldritch Sovereign's second), or start's
+            start       {class: skill}: the one a script teaches it by its class's range (an Elder Vampire's Draining Bite,
+                        or Siphon Blood)
+            slots       [{level, skills}]: the signature skills it is offered (signature_slots), in the dump's order
+            breaths     {ability slug: {damage, modifiers}}: what its dragon's plugins make of the breaths, which the dump
+                        has as a Materium Dragon's (dragon_breaths)
+            lacks       the ruler's skills missing from the tree of a hero who isn't one ("Hero Skill Tree (Non Ruler)")
+        needs_all   the skills that need all the skills they require, not one of them (no 'Requires One')
+        no_line     {skill: [required skill]}: those of a skill's requirements its tree draws no line from
+    """
+    dump = json.load(open(os.path.join(site, 'Data', 'EN', 'HeroSkills.json'), encoding='utf-8-sig'))
+    abilities = {a['slug']: a for a in json.load(open(os.path.join(site, 'Data', 'EN', 'Abilities.json'), encoding='utf-8-sig'))}
+    place = {hexid(s['resid']): i for i, s in enumerate(dump)}
+    listed = lambda ids: [int(i, 16) for i in sorted((i for i in ids if i in place), key=place.get)]
+    refundable = lambda s: value(fields(game.node(s)).get('Can Be Respecced')) != 'false'
+    in_trees = lambda ids: {i for i in ids if str(int(i, 16)) in trees}
+    shared, skills = shared_filters(game), signature_tags(game)
+    settings = fields(game.node(game.of_class('THeroGlobalSettings')[0]))
+    levels = fields(settings['Level Settings'])
+    thresholds = list(levels)[1:list(levels).index('Levels Per Bonus')]    # after the experience a level above them asks
+    main = lambda ruler: fields(game.node(ruler['main']))
+
+    def slots(ruler): return [{'level': level, 'skills': listed(its)} for level, its in signature_slots(game, ruler, shared, skills)]
+
+    def entry(kind, name, ruler):
+        unit = [u for n, u in refs(fields(game.node(ruler['template'])).get('Unit Link')) if u in game.raw]
+        own = [in_trees(i for u in unit for n, i in refs(fields(game.node(u)).get('HeroSkills')))]
+        loadouts = [in_trees(its) for its in loadout_skills(game, ruler)]
+        out = {'ruler': kind}
+        if name != kind: out['type'] = name
+        out['free'] = listed(s for its in own + ([set.intersection(*loadouts)] if loadouts else []) for s in its if not refundable(s))
+        start = class_start(game, T, main(ruler))
+        if start: out['start'] = {c: int(s, 16) for c, s in start.items()}
+        if start or loadouts and all(any(refundable(s) for s in its) for its in loadouts): out['refund'] = True
+        breaths = dragon_breaths(game, T, dump, abilities, ruler)
+        if breaths: out['breaths'] = breaths
+        out['slots'] = slots(ruler)
+        return out
+    rulers = []
+    for kind, its in kinds:
+        made = [entry(kind, name, ruler) for name, ruler in its.items()]
+        same = [{k: v for k, v in m.items() if k != 'type'} for m in made]
+        tree = {tuple(refs(main(ruler).get('Hero Skill Tree'))) for ruler in its.values()}
+        rulers += same[:1] if all(s == same[0] for s in same) and len(tree) == 1 else made
+    # a hero: the main type heroes have, with its tree for one who isn't the ruler
+    default = refs(settings.get('Default Hero Main Type'))[0][1]
+    kind, ruler = next((kind, r) for kind, its in kinds for r in its.values() if r['main'] == default)
+    tree = {k: {s for n, t in refs(main(ruler).get(k)) for s, lines in tree_skills(game, t)} for k in ('Hero Skill Tree', 'Hero Skill Tree (Non Ruler)')}
+    rulers.append({'ruler': 'Hero', 'tree': kind, 'lacks': listed(tree['Hero Skill Tree'] - tree['Hero Skill Tree (Non Ruler)']), 'free': [], 'slots': slots(ruler)})
+    # how the trees' skills require others, and which of these their tree joins with a line
+    requires = {hexid(s['resid']): [hexid(r['resid']) for r in s.get('required_skills') or []] for s in dump}
+    needs_all, no_line = [], {}
+    for t in game.of_class('THeroSkillTreeR'):
+        nodes = tree_skills(game, t)
+        its = {s for s, lines in nodes if s and str(int(s, 16)) in trees}
+        joined = {frozenset((s, nodes[i][0])) for s, lines in nodes for i in lines if i < len(nodes)}
+        for s in its:
+            wants = [r for r in requires.get(s, []) if r in its]
+            requirements = fields(game.node(s)).get('Unlock Requirements')
+            if len(unlock_entries(requirements)) > 1 and value(fields(requirements).get('Unlock Type')) != 'Requires One': needs_all.append(s)
+            if s not in no_line and any(frozenset((s, r)) not in joined for r in wants): no_line[s] = [r for r in wants if frozenset((s, r)) not in joined]
+    return {'points': len(thresholds) * int(value(settings['Skill Points Per Level'])), 'rulers': rulers, 'needs_all': listed(set(needs_all)),
+            'no_line': {str(int(s, 16)): listed(no_line[s]) for s in sorted(no_line)}}
+
+
+def class_start(game, T, main):
+    """{class: skill}: the skill a script teaches a ruler type by its class when it is made, {} for one with no such script.
+    The script checks the ruler type's tag (an Elder Vampire's), then has an "if": a tag filter on the hero's class, the skill
+    if it lets the class through, the skill if not (the "Vampire Lord - Starting Hero Skill Script": HeroClassRange.MeleeClass,
+    Draining Bite, Siphon Blood). Found by what the trigger holds, not by its name"""
+    own = set(tags(main.get('Tags')) or [])
+
+    def inside(node, wanted):
+        """the objects and filters of a trigger under a node, for which wanted gives a value"""
+        out = []
+        if not node: return out
+        got = wanted(node)
+        if got is not None: out.append(got)
+        if node[0] == 'o': out += [x for l, o, v in node[2] for x in inside(v, wanted)]
+        elif node[0] == 'l': out += [x for n in node[1] for x in inside(n, wanted)]
+        return out
+    # a tag filter: held as its node, for factions.allows
+    a_filter = lambda n: n if n[0] == 'f' and n[1] else None
+    a_skill = lambda n: value(fields(n).get('ID')) if n[0] == 'o' and n[1] == 'TTriggerDataResourceLinkEx' else None
+    # an "if" of a trigger: a TTriggerData whose data are three lists, its conditions and what it does if they hold or not
+    an_if = lambda n: [v for v in fields(fields(n).get('DataMap')).get('Objects', ('l', []))[1]] if n[0] == 'o' and n[1] == 'TTriggerData' else None
+    if not own: return {}
+    out = {}
+    for trigger in triggers(game):
+        node = game.node(trigger)
+        if not any(allows({}, f, own) for f in inside(node, a_filter)): continue
+        for data in inside(node, an_if):
+            if len(data) != 3 or any(d[1] != 'TTriggerDataList' for d in data): continue
+            test, then, other = inside(data[0], a_filter), inside(data[1], a_skill), inside(data[2], a_skill)
+            if not (len(test) == len(then) == len(other) == 1): continue
+            for name, has in hero_classes(game, T):
+                out[name] = then[0] if allows({}, test[0], has) else other[0]
+    return out
+
+
+def triggers(game):
+    """the scripts (TTriggerR) that name a hero skill in a class's or ruler's tree"""
+    if not hasattr(game, 'skill_triggers'):
+        skills = {s for t in game.of_class('THeroSkillTreeR') for s, lines in tree_skills(game, t) if s in game.raw}
+        held = holders(game, sorted(skills))
+        game.skill_triggers = sorted({r for s in skills for r in held.get(s, ()) if game.cls(r) == 'TTriggerR'})
+    return game.skill_triggers
+
+
+def hero_classes(game, T):
+    """[(name, tags)]: the hero classes hero_trees lists, with their tags ("HeroClassRange.MeleeClass")"""
+    out = []
+    for rid in game.of_class('THeroArchetype'):
+        f = fields(game.node(rid))
+        if refs(f.get('Hero Skill Tree')) and not refs(f.get('Real Archetype Link')):
+            out.append((re.sub(r'<[^>]+>', '', alltexts.plain_name(text_of(T, rid, 'Screen Name'))).strip(), set(tags(f.get('Tags')) or [])))
+    return out
+
+
+def dragon_breaths(game, T, dump, abilities, ruler):
+    """{ability slug: {damage, modifiers}}: how a dragon's breaths differ from the dump's, which are a Materium Dragon's: a
+    breath is an ability with a Default Plugin, that one's, and a PluginLabel, by which a plugin of the ruler's loadout
+    skills takes its place ("Limited Breath - Order Plugin": 20 Spirit damage, a base 30% chance of Distracted). The
+    default's damage and status effect must read as the dump's, or a change of the dump's wording would go unseen"""
+    plugins = {}
+    for s in set().union(*loadout_skills(game, ruler)):
+        for n, p in refs(fields(game.node(s)).get('Unit Gameplay Properties')):
+            if p in game.raw and game.cls(p) == 'TAbilityPluginProperty': plugins[value(fields(game.node(p)).get('Label'))] = p
+    if not plugins: return {}
+
+    def of(plugin):
+        f = fields(game.node(plugin))
+        damage = fields(fields(game.node(refs(f.get('PrimaryEffectLink'))[0][1])).get('field_1'))
+        effects = [i for n, i in refs(fields(f.get('Plugin')).get('Ability Modifiers')) if game.cls(i) == 'TExtraEffectAbilityModifier']
+        return {'damage': ''.join('%s<%s></%s> ' % (value(damage[c]), tag, tag) for c, tag in DAMAGE if c in damage),
+                'modifiers': [{'name': plain(alltexts.plain_name(text_of(T, i, 'Effect Name'))),
+                               # its links as their words, as the dump writes a modifier's text
+                               'description': re.sub(r'\[/?hyperlink[^\]]*\]', '', text_of(T, i, 'Effect Description'))} for i in effects]}
+    out = {}
+    for s in dump:
+        for n, a in refs(fields(game.node(hexid(s['resid']))).get('Unit Gameplay Properties')) if s.get('abilities') and hexid(s['resid']) in game.raw else []:
+            f = fields(game.node(a)) if a in game.raw and game.cls(a) == 'TAbilityProperty' else {}
+            label = value(f.get('PluginLabel'))
+            if label not in plugins: continue
+            slug = s['abilities'][0]['slug']
+            its = {'damage': abilities[slug].get('damage'), 'modifiers': [{k: m[k] for k in ('name', 'description')} for m in abilities[slug].get('modifiers') or []]}
+            default = of(refs(f.get('DefaultPluginLink'))[0][1])
+            if its != default: print('  %s: the dump has %s, its default plugin %s' % (slug, its, default))
+            out[slug] = of(plugins[label])
+    return out
 
 
 def signature_affinities(game, T):
@@ -569,7 +789,8 @@ def main():
     governors = ruler_governors(game, T)
     affinity = affinity_skills(game)
     kept = kept_to(game, T, affinity)
-    signature_kept, none = signature_rulers(game, T, site)
+    kinds = ruler_kinds(game, T)
+    signature_kept, none = signature_rulers(game, T, site, kinds)
     kept.update(signature_kept)
     lost = {s['id'] for s in left_out}
     skills = json.load(open(os.path.join(site, 'Data', 'EN', 'HeroSkills.json'), encoding='utf-8-sig'))
@@ -581,7 +802,7 @@ def main():
                    'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'skills': sources, 'left_out': left_out,
                    'texts': own_texts, 'unlocked_by': unlocked_by, 'ambition_rewards': rewards, 'classes': classes,
                    'rulers': rulers, 'trees': trees, 'affinity': affinity, 'kept_to': kept, 'signature': signature_affinities(game, T),
-                   'governors': governors},
+                   'governors': governors, 'builder': hero_builder(game, T, site, kinds, trees)},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
     print('%d skills outside the trees given by something, %d left out, %d own texts, %d with an unlock requirement, %d'
