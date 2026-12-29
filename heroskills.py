@@ -75,7 +75,8 @@ def shop_groups(game):
     groups it sells (Shop Item Groups: the Training Camp's TRAINING_CAMP_SKILLS_ACTIVE...), a shop item being in the
     group its Group ID names. The Beast Wrangler sells BEAST_WRANGLER_HERO_MOUNTS_T2 and _T3; no shop sells _T1, the 14
     mounts of its "Tier 1 Mount" items (Giant Beetle, Grizzly Bear...), with the mod or without, nor does anything else
-    name that group (checked 2026-12-26)"""
+    name that group (checked 2026-12-26). No patch notes on Steam from April 2025, when shops came, to Manta 1.2.1 say they
+    were taken out (2026-12-29; Ogre's full notes, the shops' first, are on the forum and not read)"""
     out = collections.defaultdict(set)
     def walk(node, rid):
         if node[0] == 'o':

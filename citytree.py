@@ -171,12 +171,17 @@ def roots(game):
 # Health": 10; 372 of the dump's 375 structures say "+10 Fortification Health" as theirs does, 2026-12-29)
 FORTIFICATION_HEALTH = 'TBaseEmpireObjectiveEList'
 
+# the order Town Hall I's tooltip has its income in, from the maintainer's screenshot (2026-12-29), by the resources'
+# names in the files: not the Display Order, which 53 of the dump's 56 structures with several incomes in one property
+# follow, and no other rule tried fits both
+TOWN_HALL_INCOME = ['Unit Production', 'Happiness', 'Food', 'Structure Production']
+
 
 def starting(game, mod):
     """Town Hall I and the Throne (roots()) as the dump writes the other structures, which it leaves out: id, resid, name,
     icon (its Icon Link, which main() writes to Icons/UpgradeIcons as <icon>.png), description, what it gives a city
     (prediction_description: Fortification Health, then the income in the resources' Display Order, as the dump lists a
-    building's), no cost and nothing it needs. In the game's texts (income: "+120 Gold income", the resource's Hyperlink).
+    building's, Town Hall I's as TOWN_HALL_INCOME), no cost and nothing it needs. In the game's texts (income: "+120 Gold income", the resource's Hyperlink).
     The Throne has an owner, the Throne City: the Global Settings give it to that city alone (2026-12-29, the maintainer:
     "It's a real structure, but only one City (the Throne City) gets it. It should at least show up in Search.")"""
     from alltexts import Texts, plain_name, site_markup
@@ -191,7 +196,9 @@ def starting(game, mod):
         health = sum(int(value(fields(game.node(i)).get('field_1')) or 0) for i in props if game.cls(i) == FORTIFICATION_HEALTH)
         lines = ['+%d %s' % (health, hyperlink('INTERFACE@CITY@FORTIFICATION_HEALTH_HYPERLINK'))] if health else []
         resource = lambda i: fields(game.node(i))
-        given = sorted((x for i in props for x in income(game, i, ids=True)), key=lambda x: int(value(resource(x[0]).get('Display Order')) or 0))
+        first = TOWN_HALL_INCOME if r['section'] == 'city' else []
+        place = lambda i: (first.index(game.name(i)) if game.name(i) in first else len(first), int(value(resource(i).get('Display Order')) or 0))
+        given = sorted((x for i in props for x in income(game, i, ids=True)), key=lambda x: place(x[0]))
         lines += ['+%d %s income' % (n, hyperlink(msgid(fields(resource(i).get('Hyperlink')).get('Localized String')))) for i, n in given]
         name = plain_name(text_of(T, r['rid'], 'Screen Name'))
         o = {'id': snake(name), 'resid': int(r['key']), 'name': name, 'icon': (refs(f.get('Icon Link')) or [(None, None)])[0][1],

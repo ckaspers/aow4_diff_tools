@@ -135,7 +135,8 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   The dump has neither structure: `starting` writes both in its shape for the site's structure list (2026-12-29, the
   maintainer: the Throne "should at least show up in Search"). Its +10 Fortification Health is the `field_1` of a property
   whose class decodes as `TBaseEmpireObjectiveEList` (372 of the dump's 375 structures agree with its line for it); a
-  resource's words are its `Hyperlink`'s `Localized String`, its place in a list its `Display Order`.
+  resource's words are its `Hyperlink`'s `Localized String`, its place in a list its `Display Order`,
+  but for Town Hall I's income, which the game lists its own way (`TOWN_HALL_INCOME`, from the maintainer's screenshot).
 - A property nothing grants ("Wizard Tower - Unreachable Player Property") is how a building is
   switched off; mods use it too. A building may hold it in `ForbiddenStructureProperties`, which grants nothing.
 - Town halls are the City Tier Upgrades (`IsCityTierUpgrade`, Town Hall I too), each with a `Worldmap.Tier.T<N>` tag.
