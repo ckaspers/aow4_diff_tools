@@ -7,9 +7,9 @@ Writes Data/GEN/Infestations.json, Landmarks.json and Happenings.json, and the i
 Icons/CombatEnchantments/ and Icons/CosmicHappenings/. The site folder is --site, else config.json's "site"; the mod is
 --acp, else the first .acp in the Mods folder.
 
-An infestation's picture is its den's 3D model, rendered by modelpic.py into Icons/StructurePics (under upstream's
-name for it); a landmark's and a happening's are found through upstream's lists (Data/GEN/WorldStructures.json,
-CosmicHappenings.json), whose text ids are the game's, else the game's own (a happening's scene).
+An infestation's picture is its den's 3D model, rendered by modelpic.py into Icons/StructurePics; a landmark's is there too,
+one of upstream's. Both are named by the card's key, as the wonders' and the magic materials' are (until 2026-12-29 through
+upstream's typed lists, WorldStructures.json and CosmicHappenings.json, now gone). A happening's is the scene the game shows.
 
     infestations  key, name, tier, dlc, water, description, lore, picture, reward {resource, tier}, size {start, max,
                   growth}, pools [{label, units, others, happening, picture}]: a pool per variant (a Mistwalker Camp per
@@ -88,14 +88,6 @@ def entries(game, rid):
     return {value(fields(e).get('List')): fields(e) for e in (f['Entries'][1] if f.get('Entries') and f['Entries'][0] == 'l' else [])}
 
 
-def pictures(site):
-    """upstream's picture for a text id"""
-    out = {}
-    for e in json.load(open(os.path.join(site, 'Data', 'GEN', 'WorldStructures.json'), encoding='utf-8-sig')):
-        if e.get('extraLookup'): out[e['extraLookup']] = e['id']
-    return out
-
-
 def placer(game, T, rid, held):
     """what puts a den the map generator doesn't place on the map, as the game names it: the happening its holders lead
     up to (Fiendish Takeover's Ritual Circle, the Colonnade Garden region's Dragon's Lair), else the quest that asks to
@@ -134,7 +126,6 @@ def infestations(game, T, texts, site, warn):
     deprecated). A card's picture is its den's model, rendered by modelpic.py (infestation_pictures())"""
     from spells import holders    # spells.py imports this module
     pools, others = unit_pools(game, texts)
-    picture_of = pictures(site)
     dens = []
     for rid in game.of_class('TStructureR'):
         req = names(fields(game.node(rid)).get('Requisites'))
@@ -148,7 +139,6 @@ def infestations(game, T, texts, site, warn):
     got, cats, den_of = {}, {}, {}      # den_of: a card's or pool's den, by id()
     for rid in dens:
         f = fields(game.node(rid))
-        name_id = msgid(f.get('Screen Name'))
         ent = entries(game, rid)
         tier = re.search(r'@(BRONZE|SILVER|GOLD)$', msgid(f.get('Type Descriptor')) or '')
         if not tier:
@@ -177,13 +167,11 @@ def infestations(game, T, texts, site, warn):
             continue
         reward = REWARD.search((names(ent.get('REWARD', {}).get('Rewards Link')) or [''])[0])
         rtier = re.search(r'\d', value(ent.get('REWARD', {}).get('Reward Tier')) or '')
-        # the picture's name: upstream's (bandit_spawner), else the den's DataStoreTag (spawning_shoal), else the card's key
-        picture = picture_of.get(re.sub(r'@NAME$', '', name_id or '')) or (value(f.get('DataStoreTag')) or '').lower() or key_of(name)
         number = lambda field, default: int(value(inf.get(field)) or default)
         got[name] = {'key': key_of(name), 'name': name, 'tier': TIERS[('BRONZE', 'SILVER', 'GOLD').index(tier.group(1))],
                      'dlc': dlc_of(game, rid), 'water': 'Water Infestation Spawner Requisite' in names(f.get('Requisites')),
                      'description': UNCHECKED.sub('', text_of(T, rid, 'Screen Description')),
-                     'lore': text_of(T, rid, 'Screen Lore Description'), 'picture': picture,
+                     'lore': text_of(T, rid, 'Screen Lore Description'), 'picture': key_of(name),
                      'reward': {'resource': reward.group(1) if reward else None, 'tier': int(rtier.group()) if rtier else None},
                      'size': {'start': number('Starting Sectors', START_DEFAULT), 'max': number('Max Size', MAX_DEFAULT),
                               'growth': number('Growth Speed', GROWTH_DEFAULT)},
@@ -223,7 +211,6 @@ def landmarks(game, T, icons, site, warn):
     for r in game.of_class('TBaseUnitR'):
         if r not in unit_of: continue
         for n, i in refs(fields(game.node(r)).get('Required Structure Properties')): needed_by.setdefault(i, []).append(unit_of[r])
-    picture_of = pictures(site)
     ench_dir, icon_dir = os.path.join(site, 'Icons', 'CombatEnchantments'), os.path.join(site, 'Icons', 'WorldStructures')
     # a landmark a random map gives no name is a story realm's, not a map's: every landmark has a random map definition,
     # and a map names each it places by one of its definition's Structure Names (Chained Demon's four: Chained
@@ -261,10 +248,7 @@ def landmarks(game, T, icons, site, warn):
         text = text_of(T, rid, 'Screen Description')
         parts = re.split(r'(?<=</bulletlist>)(?:<br>)*(?=A \[hyperlink,GLOBAL\.CityConcept\])', text, maxsplit=1)
         if len(parts) < 2: warn.append('%s: no city part in its text' % name)
-        picture = picture_of.get(re.sub(r'@NAME$', '', msgid(f.get('Screen Name')) or ''))
-        # the random map's Chained Hellion (CHAINED_DEMON_RMG@NAME, which upstream's lists lack) by its DataStoreTag
-        tag = (value(f.get('DataStoreTag')) or '').lower()
-        if not picture and os.path.exists(os.path.join(site, 'Icons', 'StructurePics', tag + '.png')): picture = tag
+        picture = key_of(name) if os.path.exists(os.path.join(site, 'Icons', 'StructurePics', key_of(name) + '.png')) else None
         icon = icons.write(refs(f.get('Icon')), icon_dir, 'landmark_' + key_of(name))
         if not picture and not icon: warn.append('%s: no picture or icon' % name)
         got[name] = {'key': key_of(name), 'name': name, 'dlc': dlc_of(game, rid), 'lore': text_of(T, rid, 'Screen Lore Description'),
@@ -671,10 +655,6 @@ def half(w, h, rgba):
 
 
 def happenings(game, T, icons, pictures, site, warn):
-    old = json.load(open(os.path.join(site, 'Data', 'GEN', 'CosmicHappenings.json'), encoding='utf-8-sig'))
-    image_of = {e['extraLookup']: e['image'] for e in old if e.get('extraLookup')}
-    # the Major ones have no text id there: by name, without its affinity
-    image_named = {key_of(re.sub(r'\(.*\)', '', e['name'])): e['image'] for e in old}
     folder = os.path.join(site, 'Icons', 'CosmicHappenings')
     needed_by = units_needing(game, site)
     unlocks = spell_unlocks(game, T, site)
@@ -686,7 +666,6 @@ def happenings(game, T, icons, pictures, site, warn):
         f = fields(game.node(rid))
         name = text_of(T, rid, 'Name')
         if name in got: continue    # a copy of one listed
-        name_id = msgid(f.get('Name')) or ''
         rows = schedule(game, rid)
         warning = next((int(value(r.get('Turn'))) for r in rows if value(r.get('Name')) == 'Triggering' and value(r.get('Turn'))), None)
         link = refs(f.get('Icon - Default'))
@@ -697,7 +676,7 @@ def happenings(game, T, icons, pictures, site, warn):
         e = {'key': key_of(name), 'name': name, 'group': group, 'category': category if group != 'Intrigue' else '',
              'dlc': dlc_of(game, rid), 'sub': text_of(T, rid, 'Sub Header'), 'description': text_of(T, rid, 'Description'),
              'duration': int(duration) if duration else None, 'warning': warning,
-             'image': image_of.get(re.sub(r'@NAME$', '', name_id)) or image_named.get(key_of(name)), 'icon': icon}
+             'image': None, 'icon': icon}
         # an intrigue's effects are in its opening event: its text and choices
         if group == 'Intrigue':
             intro = next((i for r in rows for n, i in refs(r.get('Story Events'))), None)
@@ -713,16 +692,16 @@ def happenings(game, T, icons, pictures, site, warn):
         if group != 'Intrigue':
             e['events'], e['units'] = happening_events(game, T, rid, rows, needed_by, unlocks, warn, follow=group == 'Oceanic')
         # its picture: the one its events show (or its intro's, INTRO_EVENTS, or the opening of the quest whose end starts
-        # it, opening_tags, or one the game has unlinked), else upstream's (Toll of Seasons); the intrigues' and the Giant
+        # it, opening_tags, or one the game has unlinked), else the one the site has (Toll of Seasons, upstream's); the intrigues' and the Giant
         # Kings' finishers' have none in the game: their events' scenes (Scene: Intrigue Happening, Scene: Generic
         # ClimeCity Scene) are built in play, a figure before a backdrop of the place, by its culture and climate, or a
         # plain one in an affinity's colour, so they show a stand-in (STAND_IN_PICTURES)
         story_tags = [t for r in rows for n, i in refs(r.get('Story Events')) if i in game.raw for t in tags(fields(game.node(i)).get('Story tags'))]
         if INTRO_EVENTS.get(rid) in game.raw: story_tags += tags(fields(game.node(INTRO_EVENTS[rid])).get('Story tags'))
         story_tags += opening_tags(game, happening_starters(game).get(rid, ()))
-        upstream = e['image'] if e['image'] and os.path.exists(os.path.join(folder, e['image'])) else None
+        own = 'image_%s.png' % e['key']
         e['image'] = pictures.write(story_tags + tags(f.get('Tags')), folder, 'image_' + e['key'], UNLINKED_PICTURES.get(name) or STAND_IN_PICTURES.get(name),
-                                    CHOSEN_PICTURES.get(name)) or upstream
+                                    CHOSEN_PICTURES.get(name)) or (own if os.path.exists(os.path.join(folder, own)) else None)
         if not e['image'] and group == 'Oceanic': warn.append('%s: no picture' % name)
         got[name] = e
     for ev, icon in EVENT_HAPPENINGS.items():

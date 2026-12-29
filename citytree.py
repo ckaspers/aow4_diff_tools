@@ -7,8 +7,9 @@ Run it after copying a new DUMPALL dump into the website: it reads the site's
 Data/EN/StructureUpgrades.json and Data/EN/Tomes.json, and writes Data/GEN/CityTreeLinks.json, and beside
 it StructurePredictions.json: the resids of every structure whose Show Prediction is off, each one's Help Text, the
 units each structure unlocks, and those each society trait (traits, by the dump's trait id) and hero skill (skills) unlocks,
-the structures no player can get (unobtainable, {resid: why}), and the province improvements by the game's kinds and the
-lines an income picker starts (improvements: the Province Improvements page's tabs, see improvements()).
+the structures no player can get (unobtainable, {resid: why}), the province improvements by the game's kinds and the
+lines an income picker starts (improvements: the Province Improvements page's tabs, see improvements()), and the unit tiers
+each town hall lets its city recruit (town_halls, see unit_tiers()).
 The site folder is --site, else config.json's "site". The mod is --acp, else the first .acp in the
 Mods folder; --no-mod (or no mod installed) reads the game alone.
 
@@ -542,8 +543,11 @@ def build(game, site, off):
     return {'roots': roots_out, 'lines': lines, 'affinities': affinities(game), 'cultures': [{k: v for k, v in c.items() if k != 'rank'} for c in ordered], 'structures': out}, warn, B
 
 
-# what the data doesn't tell, from the maintainer: units no player can get, though a structure still unlocks them
-UNUSED_UNITS = {'ram_warship': 'Not in use (the Shipyard unlocks it)', 'ballista_warship': 'Not in use (the Grand Wharf unlocks it)'}
+# what the data doesn't tell: units no player can get, though a structure still unlocks them (from the maintainer), and two the
+# site never listed (typed in its Search.js until 2026-12-29): the Townsman, whom story events only show and talk about, and
+# the Fracture, which a player does meet, as the enemy of the Crackling Mesa (Rise from Ruin): out until the maintainer says
+UNUSED_UNITS = {'ram_warship': 'Not in use (the Shipyard unlocks it)', 'ballista_warship': 'Not in use (the Grand Wharf unlocks it)',
+                'townsman': 'Only the face of story events', 'fracture': 'An enemy of the Crackling Mesa, not listed so far'}
 # structures no player can get, by the dump's id, though the data can't tell it (2026-12-23, the maintainer: "leave Magic Ruins
 # out of Search"): Magic Ruins is what pillaging a Magic Victory structure leaves, which no player can build, but its operation
 # (Operation: Pillage Magic Victory Structure) says what it pillages in a script
@@ -576,6 +580,31 @@ def every_city(game):
     halls = [r for r in game.of_class('TStructureUpgradeR') if value(fields(game.node(r)).get('IsCityTierUpgrade')) == 'true']
     return {i for r in halls + [r['rid'] for r in roots(game)]
             for k in ('Colony Properties', 'Structure Properties') for n, i in refs(fields(game.node(r)).get(k))}
+
+
+def unit_tiers(game, site):
+    """{town hall tier: [unit tiers]}: the units a city can recruit from that Town Hall on. A unit's tier (its Tier Resource
+    Link) has a Required City Tier, "Recruitable in cities with Town Hall {RequiredCityTier}" on the unit in the game (tier 5
+    needs Town Hall IV too); tier 1 has none. Of the units that cost draft, which a city recruits"""
+    out = {}
+    for u in json.load(open(os.path.join(site, 'Data', 'EN', 'Units.json'), encoding='utf-8-sig')):
+        if 'unitprod' not in (u.get('cost') or '') or hexid(u['resid']) not in game.raw: continue
+        for n, i in refs(fields(game.node(hexid(u['resid']))).get('Tier Resource Link')):
+            f = fields(game.node(i))
+            hall, tier = int(value(f.get('Required City Tier')) or -1), int(value(f.get('Tier Level')) or 1)
+            if hall > 0: out.setdefault(hall, set()).add(tier)
+    return {hall: sorted(tiers) for hall, tiers in out.items()}
+
+
+def town_halls(game, site):
+    """{resid: [unit tiers]} of the town halls (City Tier Upgrades), by their Worldmap.Tier tag: what each lets its city recruit"""
+    tiers, out = unit_tiers(game, site), {}
+    for r in game.of_class('TStructureUpgradeR'):
+        f = fields(game.node(r))
+        if value(f.get('IsCityTierUpgrade')) != 'true': continue
+        hall = next((int(t.rsplit('.T', 1)[1]) for t in tags(f.get('Tags')) if re.match(r'Worldmap\.Tier\.T\d+$', t)), None)
+        if tiers.get(hall): out[str(int(r, 16))] = tiers[hall]
+    return dict(sorted(out.items(), key=lambda x: int(x[0])))
 
 
 def structure_extras(game, site):
@@ -752,18 +781,18 @@ def main():
 
     hidden, help_texts, unlocks = structure_extras(game, site)
     traits, skills = trait_units(game, site), skill_units(game, site)
-    kinds = improvements(game, site, off)
+    kinds, halls = improvements(game, site, off), town_halls(game, site)
     pred = os.path.join(os.path.dirname(out), 'StructurePredictions.json')
     with open(pred, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({k: data[k] for k in ('generated', 'build', 'mod')} | {'hidden': hidden, 'help': help_texts, 'units': unlocks,
                                                                        'traits': traits, 'skills': skills, 'unobtainable': off,
-                                                                       'improvements': kinds},
+                                                                       'improvements': kinds, 'town_halls': halls},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
     print('%d structures with Show Prediction off, %d with a help text; units unlocked by %d structures, %d society traits, %d hero skills;'
           ' %d no player can get -> %s' % (len(hidden), len(help_texts), len(unlocks), len(traits), len(skills), len(off), pred))
     print('  province improvements:', ', '.join('%s %d' % (k['key'], len(k['resids'])) for k in kinds['kinds']),
-          '| lines:', ', '.join(str(len(l['resids'])) for l in kinds['lines']))
+          '| lines:', ', '.join(str(len(l['resids'])) for l in kinds['lines']), '| town halls:', len(halls))
 
 
 if __name__ == '__main__':

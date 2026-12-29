@@ -23,6 +23,7 @@ Writes Data/GEN/FactionCreation.json (typed by hand upstream), a list in the gam
 
 and Data/GEN/TraitExtras.json:
 
+    form_points  the points a form's traits may cost together: the game settings' Num Form Trait Points (5, 10 with the mod)
     form_groups  the groups of form traits in the game's order: [{name, one}], one: a form can have only one of them
     incompatible {a trait's id in the dump (Data/EN/Traits.json): [{name}]}: the traits, cultures and sub-cultures it can't go
                  with
@@ -303,7 +304,8 @@ class Factions:
         self.cultures()
         self.classes()
         self.readings()
-        extras = self.incompatible()
+        points = [value(self.f(r).get('Num Form Trait Points')) for r in self.of('TGameGlobalSettings')]
+        extras = {'form_points': int(next(p for p in points if p)), **self.incompatible()}
         for e in self.old:
             if not any(x['id'] == e['id'] for x in self.out): self.warn.append('gone: %s %s (%s)' % (e['type'], e['name'], e['id']))
         return self.out, extras
