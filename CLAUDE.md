@@ -132,6 +132,10 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   `TGameGlobalSettings`' `Throne Settings / Throne City Upgrade`. What each gives that no other structure does is what a
   building hangs from them by ("Town Hall Tier 1 - Base City Level - ID"; "Throne City ID", "Transfer With Throne ID
   Property"). "Tier 1 - Town Hall" is given by nothing; only the abandoned generic Town Hall II needs it.
+  The dump has neither structure: `starting` writes both in its shape for the site's structure list (2026-12-29, the
+  maintainer: the Throne "should at least show up in Search"). Its +10 Fortification Health is the `field_1` of a property
+  whose class decodes as `TBaseEmpireObjectiveEList` (372 of the dump's 375 structures agree with its line for it); a
+  resource's words are its `Hyperlink`'s `Localized String`, its place in a list its `Display Order`.
 - A property nothing grants ("Wizard Tower - Unreachable Player Property") is how a building is
   switched off; mods use it too. A building may hold it in `ForbiddenStructureProperties`, which grants nothing.
 - Town halls are the City Tier Upgrades (`IsCityTierUpgrade`, Town Hall I too), each with a `Worldmap.Tier.T<N>` tag.
@@ -193,7 +197,7 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   same only when the two copies' scripts match (a diff of copy against copy). `mark_unmerged` runs on each
   side. Viewer: `compare_template.html` (its own page, not `template.html`).
 - `citytree.py` standalone: city tree links for the website (`Game` = game + mod packs +
-  overrides, `build` → roots, cultures, structures; `structure_extras`, `trait_units`, `skill_units`, `unobtainable`, `improvements`, `town_halls`, `cultures` (`structure_cultures`), `only_replaced` (the plain Town Hall II-IV, no city's, into `unobtainable`) → StructurePredictions.json).
+  overrides, `build` → roots, cultures, structures; `structure_extras`, `starting` (Town Hall I and the Throne), `trait_units`, `skill_units`, `unobtainable`, `improvements`, `town_halls`, `cultures` (`structure_cultures`), `only_replaced` (the plain Town Hall II-IV, no city's, into `unobtainable`) → StructurePredictions.json).
   `build` reads from the game what it told by names until 2026-12-23 (the maintainer: "Let's move on to the City Tree"; the
   output's buildings, sections, rows and variants unchanged): a throne building is in the `affinity` row when it needs an
   Affinity (`RequiredHeroAttributeDefinitionLink`, a `THeroAttributeDefinition` whose Requisites hold Affinity Requisite;
@@ -226,7 +230,7 @@ the snapshots: seven fields, dropped on Nov 13 and Dec 2.
   needs what only that culture's buildings give (Shrine of the Wargod, Bastion's Barricade, Solar Nexus: their culture's
   Town Hall III; was the pack's name, `/Culture_`, and its skip of the Feudal Keep and Nomad Commune, which
   `unobtainable` holds). The roots are `roots()` (was `ROOTS`, typed): keyed by resid (were `town_hall_i_town_center`
-  and `throne`), with a `section`, their game icons (`Icons/UpgradeIcons/<id>.png`; were upstream's
+  and `throne`), with a `section`; what they are is `starting`'s, with their game icons (`Icons/UpgradeIcons/<id>.png`; were upstream's
   `ExtraIcons/town_hall_i_town_center`, another picture, and `Text/throne`). A city building's row (`line`) is the
   upgrade chain it gives a step of, else the one it needs a step of, the Town Hall chain being the tier it needs;
   starting two (the Workshop and its culture versions: Structure and Unit Production) it is in the one whose resource

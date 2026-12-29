@@ -261,8 +261,9 @@ from the live game with the mod on top. It holds only links (resource ids, cultu
 the site's own `StructureUpgrades.json`, `Tomes.json` and `all.json` supply names, icons and texts.
 Beside it, `StructurePredictions.json` holds what the dump leaves out of structures (Show Prediction off, Help Text)
 and the units that structures (`units`, by resid), society traits (`traits`) and hero skills (`skills`) let cities draft,
-the unit tiers each town hall lets its city recruit (`town_halls`) and whose a city building is, a culture's or a
-sub-culture's (`cultures`).
+the unit tiers each town hall lets its city recruit (`town_halls`), whose a city building is, a culture's or a
+sub-culture's (`cultures`), and the two structures the dump leaves out, Town Hall I and the Throne, in the dump's own
+shape (`starting`), for the site to add to its list.
 
 Run it after copying a new DUMPALL dump into the site. Give the site's folder with `--site`, or set
 `"site"` in `config.json`. It reads the mod as released on top of the game (Steam's Workshop copy of the first mod in your Mods folder), as every step of `update_site.bat` does; `--acp`

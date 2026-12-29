@@ -9,16 +9,17 @@ it StructurePredictions.json: the resids of every structure whose Show Predictio
 units each structure unlocks, and those each society trait (traits, by the dump's trait id) and hero skill (skills) unlocks,
 the structures no player can get (unobtainable, {resid: why}), the province improvements by the game's kinds and the
 lines an income picker starts (improvements: the Province Improvements page's tabs, see improvements()), the unit
-tiers each town hall lets its city recruit (town_halls, see unit_tiers()), and whose each culture's building is (cultures).
+tiers each town hall lets its city recruit (town_halls, see unit_tiers()), whose each culture's building is (cultures),
+and the two structures the dump leaves out, Town Hall I and the Throne, written as the dump writes the others (starting,
+see starting()), which the site adds to its list: Search finds them and the tree draws them as any building.
 The site folder is --site, else config.json's "site". The mod is --acp, else the first .acp in the
 Mods folder; --no-mod (or no mod installed) reads the game alone.
 
 The output holds links and keys only; names, icons, costs and descriptions stay in the dump and are
 looked up by resid (the resource id in decimal; the dump's "id" is not unique):
 
-    roots       Town Hall I and Throne, the two things a city starts with (roots()): key (its resid), section (city /
-                throne), name (text id in all.json), icon (Icons/<icon>.png, the game's, which main() writes to
-                UpgradeIcons), income, description, help
+    roots       Town Hall I and the Throne, the two things a city starts with (roots()): key (its resid) and section (city /
+                throne); what they are is StructurePredictions.json's starting
     lines       the city section's rows, the game's upgrade chains (see build's row groups), in the game's order: key,
                 resource (the text icon tag of what the chain's every building yields, null when none is: Ocean, Lava,
                 Trade) and name (that resource's Name, a text id)
@@ -164,6 +165,43 @@ def roots(game):
     elsewhere = {p for r in game.of_class('TStructureUpgradeR') if r not in found for p in given(r)}
     return [{'key': str(int(rid, 16)), 'section': section, 'rid': rid, 'props': {p for p in given(rid) if p not in elsewhere}}
             for rid, section in found.items()]
+
+
+# the class (as decoded) of the property that gives a city Fortification Health, its field_1 ("Throne City -  Fortification
+# Health": 10; 372 of the dump's 375 structures say "+10 Fortification Health" as theirs does, 2026-12-29)
+FORTIFICATION_HEALTH = 'TBaseEmpireObjectiveEList'
+
+
+def starting(game, mod):
+    """Town Hall I and the Throne (roots()) as the dump writes the other structures, which it leaves out: id, resid, name,
+    icon (its Icon Link, which main() writes to Icons/UpgradeIcons as <icon>.png), description, what it gives a city
+    (prediction_description: Fortification Health, then the income in the resources' Display Order, as the dump lists a
+    building's), no cost and nothing it needs. In the game's texts (income: "+120 Gold income", the resource's Hyperlink).
+    The Throne has an owner, the Throne City: the Global Settings give it to that city alone (2026-12-29, the maintainer:
+    "It's a real structure, but only one City (the Throne City) gets it. It should at least show up in Search.")"""
+    from alltexts import Texts, plain_name, site_markup
+    from ancientwonders import text_of
+    texts = tooltips.load_texts(game.cfg['game'], mod)
+    T = Texts(game, texts)
+    hyperlink = lambda i: site_markup(texts.get(i) or '')
+    out = []
+    for r in roots(game):
+        f = fields(game.node(r['rid']))
+        props = [i for p in ('Structure Properties', 'Colony Properties', 'Sector Properties') for n, i in refs(f.get(p)) if i in game.raw]
+        health = sum(int(value(fields(game.node(i)).get('field_1')) or 0) for i in props if game.cls(i) == FORTIFICATION_HEALTH)
+        lines = ['+%d %s' % (health, hyperlink('INTERFACE@CITY@FORTIFICATION_HEALTH_HYPERLINK'))] if health else []
+        resource = lambda i: fields(game.node(i))
+        given = sorted((x for i in props for x in income(game, i, ids=True)), key=lambda x: int(value(resource(x[0]).get('Display Order')) or 0))
+        lines += ['+%d %s income' % (n, hyperlink(msgid(fields(resource(i).get('Hyperlink')).get('Localized String')))) for i, n in given]
+        name = plain_name(text_of(T, r['rid'], 'Screen Name'))
+        o = {'id': snake(name), 'resid': int(r['key']), 'name': name, 'icon': (refs(f.get('Icon Link')) or [(None, None)])[0][1],
+             'description': text_of(T, r['rid'], 'Screen Description'),
+             'prediction_description': '<bulletlist>%s</bulletlist>' % ''.join('<bullet>%s</bullet>' % l for l in lines) if lines else '',
+             'requirement_description': '', 'cost': '', 'is_sector_upgrade': False}
+        if r['section'] == 'throne':
+            o['owner'] = plain_name(re.sub(r'\[/?hyperlink[^\]]*\]', '', hyperlink('INTERFACE@TEXT@THRONE_CITY_HYPERLINK')))
+        out.append(o)
+    return out
 
 
 def affinities(game):
@@ -525,22 +563,9 @@ def build(game, site, off):
         for k in ('cultures', 'replaces', 'variant', 'tome'):
             if b.get(k): o[k] = b[k]
         out.append(o)
-    # a root is a structure too ("Town Hall Tier 1 - Base City Level", "Throne City Upgrade"), which the dump leaves out:
-    # its name, icon (its Icon Link, which main() writes to Icons/UpgradeIcons as the dump does the others'), income,
-    # description and help text
-    roots_out = []
-    for r in R:
-        f = fields(game.node(r['rid']))
-        o = {'key': r['key'], 'section': r['section'], 'name': msgid(f.get('Screen Name')),
-             'icon': (refs(f.get('Icon Link')) or [(None, None)])[0][1],
-             'income': [x for p in ('Structure Properties', 'Colony Properties', 'Sector Properties')
-                        for n, i in refs(f.get(p)) if i in game.raw for x in income(game, i)]}
-        for field, key in (('Screen Description', 'description'), ('Help Text', 'help')):
-            if msgid(f.get(field)): o[key] = msgid(f.get(field))
-        roots_out.append(o)
     # a culture, then its sub-cultures in the game's order
     ordered = sorted(cultures.values(), key=lambda c: (c['parent'] or c['key'], c['parent'] is not None, c['rank'], c['key']))
-    return {'roots': roots_out, 'lines': lines, 'affinities': affinities(game), 'cultures': [{k: v for k, v in c.items() if k != 'rank'} for c in ordered], 'structures': out}, warn, B
+    return {'roots': [{k: r[k] for k in ('key', 'section')} for r in R], 'lines': lines, 'affinities': affinities(game), 'cultures': [{k: v for k, v in c.items() if k != 'rank'} for c in ordered], 'structures': out}, warn, B
 
 
 # what the data doesn't tell: units no player can get, though a structure still unlocks them (from the maintainer), and two that
@@ -636,8 +661,8 @@ def only_replaced(data):
     return list(dict.fromkeys(r for s in data['structures'] for r in s.get('replaces') or () if r not in on_tree))
 
 
-def structure_extras(game, site):
-    """what the dump leaves out of every structure (sector upgrades too):
+def structure_extras(game, site, starts):
+    """what the dump leaves out of every structure (sector upgrades too; starts, starting()'s, as well):
     hidden  resids of those whose Show Prediction is off: the game shows their description alone, without the
             effects it predicts (Merchants' Guild)
     help    {resid: msgid} of their Help Text, the yellow line at the foot of the tooltip ("Use mana to cast Spells")
@@ -649,7 +674,7 @@ def structure_extras(game, site):
     granted = lambda f: [i for n, i in refs(f.get('Colony Properties')) + refs(f.get('Structure Properties'))]
     city = every_city(game)
     hidden, help_texts, unlocks = set(), {}, {}
-    for e in dump:
+    for e in dump + starts:
         rid = hexid(e['resid'])
         if rid not in game.raw or game.cls(rid) != 'TStructureUpgradeR': continue
         f = fields(game.node(rid))
@@ -791,12 +816,12 @@ def main():
         if not (c['icon'] and icons.write([(None, c['icon'])], folder, c['icon'])):
             warn.append('no icon for the culture %s' % c['key'])
             c['icon'] = None
-    # a root's, out of the city structures' library (CITYUPGRADES_ICONS), as Icons/UpgradeIcons/<icon id>.png, the dump's
-    # name for the others'
+    # Town Hall I's and the Throne's, out of the city structures' library (CITYUPGRADES_ICONS), as
+    # Icons/UpgradeIcons/<icon id>.png, the dump's name for the others'
+    starts = starting(game, os.path.dirname(acp) if acp else '')
     folder = os.path.join(site, 'Icons', 'UpgradeIcons')
-    for r in data['roots']:
-        if r['icon'] and icons.write([(None, r['icon'])], folder, r['icon']): r['icon'] = 'UpgradeIcons/' + r['icon']
-        else: warn.append('no icon for the root %s' % r['key']); r['icon'] = None
+    for s in starts:
+        if not (s['icon'] and icons.write([(None, s['icon'])], folder, s['icon'])): warn.append('no icon for %s' % s['name'])
     data = {'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
             'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, **data}
     out = args.out or os.path.join(site, 'Data', 'GEN', 'CityTreeLinks.json')
@@ -809,7 +834,7 @@ def main():
     print('  city rows:', dict(Counter(s['line'] for s in data['structures'] if s['section'] == 'city')))
     for w in dict.fromkeys(warn): print('  warning:', w)
 
-    hidden, help_texts, unlocks = structure_extras(game, site)
+    hidden, help_texts, unlocks = structure_extras(game, site, starts)
     traits, skills = trait_units(game, site), skill_units(game, site)
     kinds, halls = improvements(game, site, off), town_halls(game, site)
     dumped = {str(e['resid']) for e in json.load(open(os.path.join(site, 'Data', 'EN', 'StructureUpgrades.json'), encoding='utf-8-sig'))}
@@ -820,7 +845,7 @@ def main():
         json.dump({k: data[k] for k in ('generated', 'build', 'mod')} | {'hidden': hidden, 'help': help_texts, 'units': unlocks,
                                                                        'traits': traits, 'skills': skills, 'unobtainable': off,
                                                                        'improvements': kinds, 'town_halls': halls,
-                                                                       'cultures': structure_cultures(data)},
+                                                                       'cultures': structure_cultures(data), 'starting': starts},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
     print('%d structures with Show Prediction off, %d with a help text; units unlocked by %d structures, %d society traits, %d hero skills;'
