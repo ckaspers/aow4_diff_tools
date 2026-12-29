@@ -460,6 +460,17 @@ def event_words(game, T, ev):
     return out
 
 
+def event_numbers(game, ev):
+    """the numbers an event's script makes variables of: Paragon of the Seas' opening event starts its countdown,
+    OCEANIC_PARAGON_TURNS_LEFT, at 12, which a trigger then lowers each turn and the happening's own text shows"""
+    out = {}
+    for n in tree(fields(game.node(ev)).get('Script')):
+        if n[0] != 'o' or n[1] != 'TTriggerData' or script.names(n)[2] != 'Create': continue
+        m = re.search(r", '(\w+)', VariableValue\[Integer, (\d+)\]\]$", script.expr(n))
+        if m: out.setdefault(m.group(1), m.group(2))
+    return out
+
+
 def happening_events(game, T, rid, rows, needed_by, unlocks, warn, follow=False):
     """a happening's story: its events (story_events), each with its options' costs, rewards, the units the properties
     it adds let cities draft (Mating Season's Feed the Spawning Shoals: Nimu, Seamare...) and the spells they unlock
@@ -677,6 +688,13 @@ def happenings(game, T, icons, pictures, site, warn):
              'dlc': dlc_of(game, rid), 'sub': text_of(T, rid, 'Sub Header'), 'description': text_of(T, rid, 'Description'),
              'duration': int(duration) if duration else None, 'warning': warning,
              'image': None, 'icon': icon}
+        # the countdown its text shows, at the number its opening event starts it with (the maintainer, 2026-12-29: "Fix the
+        # code word in Paragon of the Seas."): not marked, as what a script names isn't (happening_events)
+        numbers = {k: v for r in rows for n, i in refs(r.get('Story Events')) if i in game.raw for k, v in event_numbers(game, i).items()}
+        for k in ('sub', 'description'):
+            e[k] = re.sub(r'<eventColor>(\w+)</eventColor>', lambda m: numbers.get(m.group(1), m.group(0)), e[k])
+            for m in re.findall(r'<eventColor>([A-Z0-9]+(?:_[A-Z0-9]+)+)</eventColor>', e[k]):
+                warn.append('%s: its %s shows the variable %s' % (name, k, m))
         # an intrigue's effects are in its opening event: its text and choices
         if group == 'Intrigue':
             intro = next((i for r in rows for n, i in refs(r.get('Story Events'))), None)
