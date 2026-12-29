@@ -170,43 +170,42 @@ def roots(game):
 # the class (as decoded) of the property that gives a city Fortification Health, its field_1 ("Throne City -  Fortification
 # Health": 10; 372 of the dump's 375 structures say "+10 Fortification Health" as theirs does, 2026-12-29)
 FORTIFICATION_HEALTH = 'TBaseEmpireObjectiveEList'
-
-# the order Town Hall I's tooltip has its income in, from the maintainer's screenshot (2026-12-29), by the resources'
-# names in the files: not the Display Order, which 53 of the dump's 56 structures with several incomes in one property
-# follow, and no other rule tried fits both
-TOWN_HALL_INCOME = ['Unit Production', 'Happiness', 'Food', 'Structure Production']
+# what a structure that makes attackers besiege its city (TStructureSiegeRequiredProperty: the walls, the Throne) says
+SIEGE_TEXT = 'PROPERTY@FORITIFACTION@UNLOCK'
 
 
 def starting(game, mod):
     """Town Hall I and the Throne (roots()) as the dump writes the other structures, which it leaves out: id, resid, name,
-    icon (its Icon Link, which main() writes to Icons/UpgradeIcons as <icon>.png), description, what it gives a city
-    (prediction_description: Fortification Health, then the income in the resources' Display Order, as the dump lists a
-    building's, Town Hall I's as TOWN_HALL_INCOME), no cost and nothing it needs. In the game's texts (income: "+120 Gold income", the resource's Hyperlink).
+    icon (its Icon Link, which main() writes to Icons/UpgradeIcons as <icon>.png), description, no cost and nothing it
+    needs. The description is all the game's tooltip says, in its order (the maintainer's screenshots of both, 2026-12-29):
+    what its properties give, the walls' "forces enemies to enter a siege" and Fortification Health; its income, in the
+    game's texts ("+120 Gold income", the resource's Hyperlink), by the second half of the resources' ids, the highest
+    first, which gives both tooltips' order (Draft, City Stability, Food, Production; Knowledge, Mana, Gold), where the dump
+    lists the others' in the resources' Display Order; then its own text.
     The Throne has an owner, the Throne City: the Global Settings give it to that city alone (2026-12-29, the maintainer:
     "It's a real structure, but only one City (the Throne City) gets it. It should at least show up in Search.")"""
     from alltexts import Texts, plain_name, site_markup
     from ancientwonders import text_of
     texts = tooltips.load_texts(game.cfg['game'], mod)
     T = Texts(game, texts)
-    hyperlink = lambda i: site_markup(texts.get(i) or '')
+    words = lambda i: site_markup(T.fill(texts.get(i) or '', {}))
     out = []
     for r in roots(game):
         f = fields(game.node(r['rid']))
         props = [i for p in ('Structure Properties', 'Colony Properties', 'Sector Properties') for n, i in refs(f.get(p)) if i in game.raw]
-        health = sum(int(value(fields(game.node(i)).get('field_1')) or 0) for i in props if game.cls(i) == FORTIFICATION_HEALTH)
-        lines = ['+%d %s' % (health, hyperlink('INTERFACE@CITY@FORTIFICATION_HEALTH_HYPERLINK'))] if health else []
-        resource = lambda i: fields(game.node(i))
-        first = TOWN_HALL_INCOME if r['section'] == 'city' else []
-        place = lambda i: (first.index(game.name(i)) if game.name(i) in first else len(first), int(value(resource(i).get('Display Order')) or 0))
-        given = sorted((x for i in props for x in income(game, i, ids=True)), key=lambda x: place(x[0]))
-        lines += ['+%d %s income' % (n, hyperlink(msgid(fields(resource(i).get('Hyperlink')).get('Localized String')))) for i, n in given]
-        name = plain_name(text_of(T, r['rid'], 'Screen Name'))
+        lines = []
+        for i in props:
+            if game.cls(i) == 'TStructureSiegeRequiredProperty': lines.append(words(SIEGE_TEXT))
+            if game.cls(i) == FORTIFICATION_HEALTH:
+                lines.append('+%s %s' % (value(fields(game.node(i)).get('field_1')), words('INTERFACE@CITY@FORTIFICATION_HEALTH_HYPERLINK')))
+        for i, n in sorted((x for i in props for x in income(game, i, ids=True)), key=lambda x: int(x[0][8:], 16), reverse=True):
+            lines.append('+%d %s income' % (n, words(msgid(fields(fields(game.node(i)).get('Hyperlink')).get('Localized String')))))
+        name, own = plain_name(text_of(T, r['rid'], 'Screen Name')), text_of(T, r['rid'], 'Screen Description')
         o = {'id': snake(name), 'resid': int(r['key']), 'name': name, 'icon': (refs(f.get('Icon Link')) or [(None, None)])[0][1],
-             'description': text_of(T, r['rid'], 'Screen Description'),
-             'prediction_description': '<bulletlist>%s</bulletlist>' % ''.join('<bullet>%s</bullet>' % l for l in lines) if lines else '',
-             'requirement_description': '', 'cost': '', 'is_sector_upgrade': False}
+             'description': '<bulletlist>%s</bulletlist>' % ''.join('<bullet>%s</bullet>' % l for l in lines) + (own and '<br>' + own),
+             'prediction_description': '', 'requirement_description': '', 'cost': '', 'is_sector_upgrade': False}
         if r['section'] == 'throne':
-            o['owner'] = plain_name(re.sub(r'\[/?hyperlink[^\]]*\]', '', hyperlink('INTERFACE@TEXT@THRONE_CITY_HYPERLINK')))
+            o['owner'] = plain_name(re.sub(r'\[/?hyperlink[^\]]*\]', '', words('INTERFACE@TEXT@THRONE_CITY_HYPERLINK')))
         out.append(o)
     return out
 
