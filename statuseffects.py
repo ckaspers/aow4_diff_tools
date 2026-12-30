@@ -41,8 +41,10 @@ Stench form trait has a halo (TUnitHaloProperty) whose Property Link is what adj
 -2 Status Resistance", named and drawn as a status. Each as above, and its description and icon (exported to
 Icons/UnitIcons/<icon>.png), which no ability of the dump has. Positive or negative is the halo's own flag (Is Positive).
 A halo's effect is a status where the game draws it with a status's badge, an image of its status effect atlas
-(STATUS_ATLAS), as it does Burning and Weakened, and Static Charge, a halo's that the dump does list; the others have the
-icon of the passive or skill that gives them (Hold your Ground, Paladin), and stay on its card. They are a list of their
+(STATUS_ATLAS), as it does Burning and Weakened, and Static Charge, a halo's that the dump does list; or where the halo is
+negative, a debuff whatever its icon (Uncooperative's Fumble chance, drawn as its trait: the maintainer, 2026-12-30: "add
+Uncooperative too"). The other positive ones have the icon of the passive or skill that gives them (Hold your Ground,
+Paladin), and stay on its card. They are a list of their
 own, not among the effects: a text's link by such a name opens what has the halo (the Hideous Stench a dish gives), not
 what it does to others.
 """
@@ -182,7 +184,7 @@ def halos(game, site, T, listed):
             if kind not in out[rid]['kinds']: out[rid]['kinds'] = ['Negative', 'Positive']
             continue
         icon = refs(fields(game.node(rid)).get('Large Icon Link'))
-        if not icon or not STATUS_ATLAS.search(game.raw.get(icon[0][1], b'')): continue
+        if not icon or kind == 'Positive' and not STATUS_ATLAS.search(game.raw.get(icon[0][1], b'')): continue
         name, text = alltexts.plain_name(texts.link(rid, 'Screen Name')), texts.link(rid, 'Screen Description')
         if not name or not text: continue
         if not icons.write(icon, os.path.join(site, 'Icons', 'UnitIcons'), icon[0][1]): print('  no icon for', name)

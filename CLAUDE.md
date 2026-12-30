@@ -220,7 +220,7 @@ Website scripts (each writes `Data/GEN/<file>` unless said):
   right for NPC gear, old copies and the Tier 1 mounts no shop sells (Crocodile, Sabertooth, Skeleton Horse).
 - `statuseffects.py` → `StatusEffects.json`. Polarity is the game's flag even where it reads wrong. `emblem` tells a bare emblem
   from a status's badge by its colours, as nothing in the game does. `halos`: what a halo gives, where its icon is of the game's
-  status effect atlas; run it before `inplay.py`, which judges them too.
+  status effect atlas or the halo is negative; run it before `inplay.py`, which judges them too.
 - `inplay.py` → `AbilitiesInPlay.json`: what no player meets, and what gives an ability no unit starts with. It follows what
   gives, not a script's raw link except to a story event the site names.
 - `builderlookup.py`: appends to the share links' lookup lists; nothing already in them may move. `sitedate.py`: the site's date.
