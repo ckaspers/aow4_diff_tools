@@ -31,6 +31,10 @@ And Data/GEN/AbilityExtras.json, what the site needs of abilities that the dump 
     deprecated    the "DEPRECATED UNIT!" passives, the same: a unit with one is not in the game
     texts         {slug: text}: the game's description where the dump's has lost words (Dire Queen's "+25 Hit
                   Points per defending Penguin at the start of combat" is "per defending at the start of" in the dump)
+    culture_passives  the passives a culture or sub-culture gives all its heroes and rulers (its giver's Hero Unit Property
+                  Link) that the dump lacks, as no unit has them: name, slug, description, icon (exported as above) and
+                  given_by, the culture as the site names a source. Master Summoner is Mystic Summoning's: no text of the
+                  game tells of it, it only stands on the hero (the hero skill of that name is disabled)
 
 An ability is a TAbilityProperty; linked means a game text names its DataStoreTag ({GLOBAL.PROPERTIES.<tag>...}).
 Texts are filled in as all.json's are (alltexts.Texts). Run it before alltexts.py, which leaves these abilities out of
@@ -41,6 +45,7 @@ import argparse, collections, json, os, re, struct, sys
 
 import aow4diff, alltexts, clbicons, enchantments, realmtraits, tmlicons, tooltips
 from citytree import Game, fields, refs, value, msgid, hexid
+from unitextras import subculture_givers
 
 # AbilityType, left out at its default 0
 ACTIONS = {0: 'repeatingaction', 1: 'singleuseaction', 2: 'fullaction', 3: 'fullactioncontinue', 4: 'freeaction',
@@ -228,6 +233,34 @@ def extras(abilities, dump, units):
             'texts': lost_texts(abilities, dump)}
 
 
+def culture_passives(abilities, dump):
+    """AbilityExtras.json's culture_passives (the docstring)"""
+    game, have, out = abilities.game, {a['slug'].upper() for a in dump}, {}
+    name = lambda r: alltexts.plain_name(abilities.link(r, 'Screen Name'))
+    of_culture = {s: name(culture) + ': ' for culture, subs in subculture_givers(game) for s in subs}
+    given = collections.defaultdict(list)    # what a dynamic group gives a unit, by the group
+    for d in game.of_class('TUnitDynamicPropertyGroupData'):
+        f = fields(game.node(d))
+        for _, group in refs(f.get('Dynamic Group Link')): given[group] += [i for _, i in refs(f.get('Properties'))]
+    for giver in game.of_class('TFactionPropertyGiver'):
+        f = fields(game.node(giver))
+        if value(f.get('Type')) != 'Culture' and giver not in of_culture: continue
+        todo, seen = [i for _, i in refs(f.get('Hero Unit Property Link'))], set()
+        while todo:
+            r = todo.pop(0)
+            if r in seen or r not in game.raw or r in have or game.cls(r) == 'TAbilityProperty': continue
+            seen.add(r)
+            p = fields(game.node(r))
+            shown = value(p.get('Display in Unit Panel')) != 'false'
+            e = {'name': name(r), 'slug': r, 'description': abilities.link(r, 'Screen Description')}
+            if shown and e['name'] and e['description']:
+                icon = refs(p.get('Large Icon Link'))
+                e = out.setdefault(r, dict(e, icon=icon[0][1] if icon else None, given_by=[]))
+                e['given_by'].append({'kind': 'Culture', 'name': of_culture.get(giver, '') + name(giver)})
+            else: todo += given.get(r, []) + [i for _, i in refs(p.get('List'))]
+    return sorted(out.values(), key=lambda e: (e['name'], e['slug']))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--site', help='the website\'s folder (default: "site" in config.json)')
@@ -273,8 +306,9 @@ def main():
                 entries[e['name']] = dict(e, tags=[tag] if tag in tags and T.in_group('PROPERTIES', tag)[0] == rid else [])
     for e in entries.values(): e['tags'] = sorted(set(e['tags']))
     entries = sorted(entries.values(), key=lambda e: e['name'])
+    passives = culture_passives(abilities, dump)
     libraries, icons = icon_images(cfg), 0
-    for e in entries:
+    for e in entries + passives:
         out = os.path.join(site, 'Icons', 'UnitIcons', '%s.png' % e['icon'])
         found = icon_image(game.raw[e['icon']], libraries) if e['icon'] in game.raw else None
         if not os.path.exists(out) and found and found[1]['format'] == clbicons.RGBA:
@@ -288,12 +322,14 @@ def main():
     print('%d abilities the texts link to that the dump leaves out (%d icons exported) -> %s' % (len(entries), icons, path))
 
     more = extras(abilities, dump, json.load(open(os.path.join(site, 'Data', 'EN', 'Units.json'), encoding='utf-8-sig')))
+    more['culture_passives'] = passives
     path = os.path.join(site, 'Data', 'GEN', 'AbilityExtras.json')
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(more, f, indent=1, ensure_ascii=False)
         f.write('\n')
-    print('%d unit classes, %d types, %d "deprecated" passives, %d texts the dump lost words of -> %s'
-          % (len(more['unit_classes']), len(more['unit_types']), len(more['deprecated']), len(more['texts']), path))
+    print('%d unit classes, %d types, %d "deprecated" passives, %d texts the dump lost words of, %d passives only a culture\'s '
+          'heroes have (%s) -> %s' % (len(more['unit_classes']), len(more['unit_types']), len(more['deprecated']), len(more['texts']),
+                                     len(passives), ', '.join(e['name'] for e in passives), path))
 
 
 if __name__ == '__main__':

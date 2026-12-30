@@ -35,14 +35,27 @@ what the game's dispels and cleanses remove. A property can have several descrip
 one of them says so, and a property some describe as positive and others as negative is both (Refuged, Gilded). The dump's
 mind control effects (Dominated, Possessed, Final Ultimatum...) have no description: the game's mind control effects apply
 them. They are negative.
-"""
-import argparse, collections, colorsys, datetime, json, os, struct, sys, zlib
 
-import aow4diff
+And halos, the status effects a halo gives that the dump leaves out, as no description applies them: a unit with the Hideous
+Stench form trait has a halo (TUnitHaloProperty) whose Property Link is what adjacent enemies have, "Unit has: -2 Resistance,
+-2 Status Resistance", named and drawn as a status. Each as above, and its description and icon (exported to
+Icons/UnitIcons/<icon>.png), which no ability of the dump has. Positive or negative is the halo's own flag (Is Positive).
+A halo's effect is a status where the game draws it with a status's badge, an image of its status effect atlas
+(STATUS_ATLAS), as it does Burning and Weakened, and Static Charge, a halo's that the dump does list; the others have the
+icon of the passive or skill that gives them (Hold your Ground, Paladin), and stay on its card. They are a list of their
+own, not among the effects: a text's link by such a name opens what has the halo (the Hideous Stench a dish gives), not
+what it does to others.
+"""
+import argparse, collections, colorsys, datetime, json, os, re, struct, sys, zlib
+
+import aow4diff, alltexts, tooltips
+from abilities import Abilities
+from ancientwonders import GameIcons
 from citytree import Game, fields, refs, names, value
 
 DESCRIPTION = 'TMagicStatusEffectDescription'
 DISPELABLE = 'Status Effect - Dispelable'
+STATUS_ATLAS = re.compile(rb'Status[ _]Effects')    # the name of the atlas an icon's image is in
 
 
 def tags_of(game, rid, descs, groups):
@@ -156,6 +169,28 @@ def build(game, site):
     return out, missing
 
 
+def halos(game, site, T, listed):
+    """the status effects halos give, but for those the dump lists (the docstring)"""
+    texts, icons, out = Abilities(game, T), GameIcons(game), {}
+    for h in game.of_class('TUnitHaloProperty'):
+        halo = fields(game.node(h))
+        rid = next((i for _, i in refs(halo.get('Property Link')) if i in game.raw), None)
+        if not rid or rid.lower() in listed: continue
+        # Is Positive is true unless written (the schema's default)
+        kind = 'Negative' if value(halo.get('Is Positive')) == 'false' else 'Positive'
+        if rid in out:    # several halos can give one: Shield Wall, by three kinds of shield
+            if kind not in out[rid]['kinds']: out[rid]['kinds'] = ['Negative', 'Positive']
+            continue
+        icon = refs(fields(game.node(rid)).get('Large Icon Link'))
+        if not icon or not STATUS_ATLAS.search(game.raw.get(icon[0][1], b'')): continue
+        name, text = alltexts.plain_name(texts.link(rid, 'Screen Name')), texts.link(rid, 'Screen Description')
+        if not name or not text: continue
+        if not icons.write(icon, os.path.join(site, 'Icons', 'UnitIcons'), icon[0][1]): print('  no icon for', name)
+        out[rid] = {'slug': rid.lower(), 'name': name, 'description': text, 'icon': icon[0][1], 'kinds': [kind],
+                    'stacks': None, 'counters': [], 'dispellable': False}
+    return sorted(out.values(), key=lambda e: (e['name'], e['slug']))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--site', help='the website\'s folder (default: "site" in config.json)')
@@ -167,17 +202,21 @@ def main():
     if not site: sys.exit('which website? pass --site or set "site" in config.json')
     acp = None if args.no_mod else args.acp or aow4diff.live_mod(cfg)
     game = Game(cfg, acp)
+    game.cfg = cfg
     effects, missing = build(game, site)
+    T = alltexts.Texts(game, tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else ''))
+    given = halos(game, site, T, {e['slug'] for e in effects})
     out = os.path.join(site, 'Data', 'GEN', 'StatusEffects.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), 'build': aow4diff.build_label(cfg['game']),
-                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'effects': effects},
+                   'mod': os.path.splitext(os.path.basename(acp))[0] if acp else None, 'effects': effects, 'halos': given},
                   f, indent=1, ensure_ascii=False)
         f.write('\n')
     count = collections.Counter(' and '.join(e['kinds']) for e in effects)
     print('%d status effects (%s; %d with an emblem for a picture); with no description, taken as mind control: %s -> %s'
           % (len(effects), ', '.join('%d %s' % (n, k) for k, n in count.most_common()), sum(e['emblem'] for e in effects),
              ', '.join(missing) or 'none', out))
+    print('%d more that halos give: %s' % (len(given), ', '.join('%s (%s)' % (e['name'], ' and '.join(e['kinds'])) for e in given)))
 
 
 if __name__ == '__main__':

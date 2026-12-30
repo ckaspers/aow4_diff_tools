@@ -20,7 +20,7 @@ Writes Data/GEN/AbilitiesInPlay.json:
 
 Only what nothing of the dump in play holds is looked at: an active ability the dump's units, hero skills, items and
 infusions don't have (the 68 abilities of LinkedAbilities.json, which effects give), and the status effects (which
-effects inflict). Each is traced up what holds its id (`spells.holders`), as the game gives it: a status effect through
+effects inflict, or halos give: statuseffects.py's halos). Each is traced up what holds its id (`spells.holders`), as the game gives it: a status effect through
 its descriptions (TMagicStatusEffectDescription), a description through the effects holding it, an effect through its
 targeters, abilities, spells, units... A reference under a filter, an immunity, a requisite, an opposing status effect
 or a tooltip names a thing without giving it and is skipped, as are visual effects (TFXResource). Three ways the game
@@ -310,6 +310,7 @@ def at_risk(site):
     read = lambda *p: json.load(open(os.path.join(site, *p), encoding='utf-8-sig'))
     abilities = read('Data', 'EN', 'Abilities.json') + read('Data', 'GEN', 'LinkedAbilities.json')
     status = {e['slug'] for e in read('Data', 'EN', 'StatusEffects.json')}
+    halos = read('Data', 'GEN', 'StatusEffects.json')['halos']
     held, deprecated = set(), deprecated_passives(site)
     unused = {r for r, e in read('Data', 'GEN', 'UnitExtras.json').items() if e.get('unused')}
     for u in read('Data', 'EN', 'Units.json'):
@@ -328,13 +329,18 @@ def at_risk(site):
         if a['slug'] in held or not a.get('name'): continue
         kind = 'Status' if a['slug'] in status else 'Active' if 'actionPoints' in a else None
         if kind and re.fullmatch(r'[0-9A-Fa-f]{16}', a['slug']): targets[a['slug'].upper()] = (kind, a['slug'], a['name'])
+    for e in halos: targets[e['slug'].upper()] = ('Status', e['slug'], e['name'])
     return targets
 
 
-def namesakes(site, slugs):
-    """of these status effects, those that share their name with another whose text is not theirs"""
+def namesakes(site, dead):
+    """the status effects, but for the dead ones, that share their name with another whose text is not theirs: also with one a
+    unit has (Holy Aura, and what its halo gives the units beside it)"""
     texts = collections.defaultdict(lambda: collections.defaultdict(set))
-    for a in json.load(open(os.path.join(site, 'Data', 'EN', 'Abilities.json'), encoding='utf-8-sig')):
+    read = lambda *p: json.load(open(os.path.join(site, *p), encoding='utf-8-sig'))
+    status = read('Data', 'GEN', 'StatusEffects.json')
+    slugs = {e['slug'] for e in status['effects'] + status['halos']} - dead
+    for a in read('Data', 'EN', 'Abilities.json') + status['halos']:
         if a['slug'] in slugs: texts[a['name']][a.get('description')].add(a['slug'])
     return {s for t in texts.values() if len(t) > 1 for copies in t.values() for s in copies}
 
@@ -356,9 +362,9 @@ def main():
     texts = tooltips.load_texts(cfg['game'], os.path.dirname(acp) if acp else '')
     play = InPlay(game, site, alltexts.Texts(game, texts))
     result = play.trace(list(targets))
-    left_out, given_by, twins = [], {}, namesakes(site, {targets[t][1] for t, (alive, why) in result.items() if alive and targets[t][0] == 'Status'})
+    left_out, given_by, twins = [], {}, namesakes(site, {targets[t][1] for t, (alive, why) in result.items() if not alive})
     order = ('Spell', 'Hero Skill', 'Hero Item', 'Infusion', 'Unit', 'Medal', 'Siege Project', 'Tome', 'Structure')
-    for t, (alive, why) in sorted(result.items(), key=lambda x: (targets[x[0]][0], targets[x[0]][2])):
+    for t, (alive, why) in sorted(result.items(), key=lambda x: (targets[x[0]][0], targets[x[0]][2], x[0])):
         kind, slug, name = targets[t]
         if args.verbose and alive: print('  in play  %-7s %-32s %s' % (kind, name[:32], '; '.join(why)[:150]))
         if not alive:
