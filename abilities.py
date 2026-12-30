@@ -10,7 +10,8 @@ Data/EN/Abilities.json has it, to Data/GEN/LinkedAbilities.json, and its icon to
 
     name, slug (the ability's id), description, damage ("18<damagefire></damagefire> "), accuracy ("100%", "Always
     Hits"), range, actionPoints ("<singleuseaction></singleuseaction>"), requisites, notes (cooldown, once per
-    battle, Zone of Control, line of sight), modifiers (none), icon, tags (the DataStoreTags texts link it by)
+    battle, Zone of Control, line of sight), modifiers ({name, description}: the effects its tooltip lists in the game,
+    its own and its default plugin's), icon, tags (the DataStoreTags texts link it by)
 
 A dump passive may share the ability's name (the Seamare's Water Shift gives the Water Shift ability on Ocean; Fire
 Hex is the status the Fire Hex ability inflicts): the ability is still written, and its tags tell the website which
@@ -91,7 +92,8 @@ class Abilities:
         return alltexts.site_markup(t or '').replace('\0', '<eventColor>{').replace('\1', '}</eventColor>')
 
     def plugin(self, f):
-        """the ability's default plugin, which can hold its damage and more requisites (Exsanguinate's Single Shot)"""
+        """the ability's default plugin, which can hold its damage, more requisites (Exsanguinate's Single Shot) and more
+        modifiers (Mind Shattering Truth's Unblockable Damage)"""
         p = refs(f.get('DefaultPluginLink'))
         return fields(fields(self.game.node(p[0][1])).get('Plugin')) if p and p[0][1] in self.game.raw else {}
 
@@ -106,6 +108,16 @@ class Abilities:
                             if value(got.get(k)) not in (None, '0'))
             if dealt: return dealt
         return ''
+
+    def modifiers(self, f):
+        """the modifiers the game's tooltip shows (Display In Ability Tooltips, true unless written), as an ability of the
+        dump has them, but for what a unit or item adds to its own copy"""
+        out = []
+        for n, rid in refs(f.get('Modifiers')) + refs(self.plugin(f).get('Ability Modifiers')):
+            if rid not in self.game.raw or value(fields(self.game.node(rid)).get('Display In Ability Tooltips')) == 'false': continue
+            name = alltexts.plain_name(self.link(rid, 'Effect Name'))
+            if name: out.append({'name': name, 'description': self.link(rid, 'Effect Description')})
+        return out
 
     def entry(self, rid):
         g, f = self.game, fields(self.game.node(rid))
@@ -143,7 +155,7 @@ class Abilities:
                 'actionPoints': '<%s></%s>' % ((ACTIONS[int(value(f.get('AbilityType')) or 0)],) * 2),
                 'requisites': [{'requisite': dump_links(r)} for r in requisites if r],
                 'notes': [{'note': dump_links(n)} for n in notes],
-                'modifiers': [], 'icon': icon[0][1] if icon else None}
+                'modifiers': self.modifiers(f), 'icon': icon[0][1] if icon else None}
 
 
 def icon_images(cfg):
